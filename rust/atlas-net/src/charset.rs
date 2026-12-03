@@ -27,26 +27,60 @@ pub const META_SCAN_BYTES: usize = 4096;
 /// which is why it also catches `<meta http-equiv=… content="text/html;
 /// charset=…">` — that form contains `charset=` too.
 pub fn detect_charset(content_type: &str, body: &[u8]) -> String {
+    let bom = if body.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        Some("utf-8")
+    } else if body.starts_with(&[0xFF, 0xFE]) {
+        Some("utf-16le")
+    } else if body.starts_with(&[0xFE, 0xFF]) {
+        Some("utf-16be")
+    } else {
+        None
+    };
     if let Some(name) = charset_in(content_type) {
+        if matches!(name.as_str(), "utf-16" | "utf16") {
+            if let Some(bom_name @ ("utf-16le" | "utf-16be")) = bom {
+                return bom_name.to_string();
+            }
+        }
         return name;
     }
-    if body.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return "utf-8".to_string();
-    }
-    if body.starts_with(&[0xFF, 0xFE]) {
-        return "utf-16le".to_string();
-    }
-    if body.starts_with(&[0xFE, 0xFF]) {
-        return "utf-16be".to_string();
+    if let Some(bom_name) = bom {
+        return bom_name.to_string();
     }
     let head = &body[..body.len().min(META_SCAN_BYTES)];
-    // `charset=` is ASCII, so a lossy view of the bytes is exact for the search
-    // and can never panic on a body that is not valid in any encoding.
+    // `charset=` and XML `encoding=` are ASCII, so a lossy view of the bytes is exact
+    // for the search and can never panic on a body that is not valid in any encoding.
     let text = String::from_utf8_lossy(head);
-    if let Some(name) = charset_in(&text) {
+    if let Some(name) = charset_in(&text).or_else(|| xml_encoding_in(&text)) {
         return name;
     }
     "utf-8".to_string()
+}
+
+/// XML declaration `encoding="..."` token, lower-cased, or `None`.
+fn xml_encoding_in(text: &str) -> Option<String> {
+    let decl_start = text.find("<?xml")?;
+    let decl_end = text[decl_start..].find("?>").map(|at| decl_start + at)?;
+    let decl = &text[decl_start..decl_end];
+    let lower = decl.to_ascii_lowercase();
+    let marker = "encoding=";
+    let offset = lower.find(marker)?;
+    let bytes = decl.as_bytes();
+    let mut i = offset + marker.len();
+    while i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'' || bytes[i] == b' ') {
+        i += 1;
+    }
+    let mut j = i;
+    while j < bytes.len()
+        && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'-' || bytes[j] == b'_')
+    {
+        j += 1;
+    }
+    if j > i {
+        Some(decl[i..j].to_ascii_lowercase())
+    } else {
+        None
+    }
 }
 
 /// The `charset=` token of `text`, lower-cased, or `None`.

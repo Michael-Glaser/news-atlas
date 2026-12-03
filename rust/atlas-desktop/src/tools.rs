@@ -241,11 +241,11 @@ fn open(archive: &Path) -> Result<Connection, String> {
             archive.file_name().and_then(|name| name.to_str()).unwrap_or("the archive")
         ));
     }
-    Connection::open_with_flags(
-        archive,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-    )
-    .map_err(|_| "The archive could not be opened for reading, so nothing was looked up.".to_string())
+    let conn = Connection::open_with_flags(archive, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| {
+        "The archive could not be opened for reading, so nothing was looked up.".to_string()
+    })?;
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+    Ok(conn)
 }
 
 fn text(arguments: &Value, key: &str) -> String {
@@ -492,6 +492,10 @@ fn graph_path(conn: &Connection, arguments: &Value) -> Result<String, String> {
     let (Some(start), Some(end)) = (id_of(&from), id_of(&to)) else {
         return Ok(format!("The archive names no entity called {from} or no entity called {to}."));
     };
+    if start == end {
+        let label = label_of(conn, start).unwrap_or(from);
+        return Ok(format!("{label} is the same entity (0 hops)."));
+    }
     // Breadth first over the stored relations, bounded: four hops and 400 visited
     // entities is a path through a news archive, and a cap keeps a dense graph from
     // becoming the answer.
@@ -500,7 +504,7 @@ fn graph_path(conn: &Connection, arguments: &Value) -> Result<String, String> {
     for _ in 0..4 {
         let mut next: Vec<(i64, Vec<String>)> = Vec::new();
         for (node, trace) in frontier {
-            let neighbours = match list(
+            let neighbours = match list_ids(
                 conn,
                 "SELECT CASE WHEN g.a = ?1 THEN g.b ELSE g.a END FROM edges g \
                  WHERE g.a = ?1 OR g.b = ?1 ORDER BY g.weight DESC LIMIT 40",
@@ -509,10 +513,7 @@ fn graph_path(conn: &Connection, arguments: &Value) -> Result<String, String> {
                 Ok(found) => found,
                 Err(_) => Vec::new(),
             };
-            for text_id in neighbours {
-                let Ok(neighbour) = text_id.parse::<i64>() else {
-                    continue;
-                };
+            for neighbour in neighbours {
                 if visited.contains(&neighbour) || visited.len() > 400 {
                     continue;
                 }
@@ -640,6 +641,17 @@ fn link_columns(conn: &Connection) -> (String, String) {
     )
 }
 
+/// Run a one-column integer query and collect its `i64` IDs.
+fn list_ids(conn: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<Vec<i64>, String> {
+    let mut statement = conn
+        .prepare(&filled(conn, sql))
+        .map_err(|_| "The archive could not answer that.".to_string())?;
+    let rows = statement
+        .query_map(params, |row| row.get::<_, i64>(0))
+        .map_err(|_| "The archive could not answer that.".to_string())?;
+    Ok(rows.filter_map(Result::ok).collect())
+}
+
 /// Run a one-column query and collect its strings.
 fn list(conn: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<Vec<String>, String> {
     let mut statement = conn
@@ -738,8 +750,21 @@ fn clip_chars(text: &str, limit: usize) -> String {
 
 /// The archive's answer inside the fence the chat page already uses for its block: what
 /// the tools return is data, and the model is told so around every call.
+///
+/// Individual fields are already single-line sanitized via [`field`]; here we preserve
+/// structural `\n` line breaks while stripping angle brackets and other control chars.
 fn fence(text: &str) -> String {
-    format!("{CONTEXT_OPEN}\n{}\n{CONTEXT_CLOSE}", sanitise(text))
+    let safe: String = text
+        .chars()
+        .map(|ch| match ch {
+            '<' => '(',
+            '>' => ')',
+            '\n' => '\n',
+            ch if ch.is_control() => ' ',
+            ch => ch,
+        })
+        .collect();
+    format!("{CONTEXT_OPEN}\n{}\n{CONTEXT_CLOSE}", safe.trim())
 }
 
 #[cfg(test)]
@@ -886,6 +911,8 @@ mod tests {
             .call("graph_path", "{\"from\":\"China\",\"to\":\"Nvidia\"}")
             .expect("a path");
         assert!(path.contains("China"), "{path}");
+        assert!(path.contains("Nvidia"), "{path}");
+        assert!(!path.contains("No stored path"), "expected a real path, got: {path}");
     }
 
     #[test]

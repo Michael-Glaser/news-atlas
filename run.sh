@@ -23,12 +23,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-# Everything this script creates inherits 0700/0600: no log or database written from
-# here is ever readable by another account on the machine.
-umask 077
-mkdir -p data
-chmod 700 data 2>/dev/null || true
-
 say() { printf '[run] %s\n' "$*"; }
 die() { printf '[run] %s\n' "$*" >&2; exit 1; }
 
@@ -53,6 +47,12 @@ case "${1:-}" in
   *)
     die "the native window takes no arguments (it is not \`atlas start\` any more): ./run.sh" ;;
 esac
+
+# Everything this script creates inherits 0700/0600: no log or database written from
+# here is ever readable by another account on the machine.
+umask 077
+mkdir -p data
+chmod 700 data 2>/dev/null || true
 
 if [ ! -x "$DESKTOP" ]; then
   command -v cargo >/dev/null 2>&1 \

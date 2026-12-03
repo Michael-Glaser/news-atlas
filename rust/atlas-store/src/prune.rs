@@ -69,45 +69,61 @@ impl Store {
             }
             let placeholders = placeholders(ids.len());
             let params: Vec<SqlValue> = ids.iter().map(|id| SqlValue::Integer(*id)).collect();
-            for (label, template, both_ends) in ARTICLE_REFS {
-                // `both_ends` needs the placeholder list twice; `replace` fills
-                // every `{}` in the template, `replacen` only the one.
-                let sql = if *both_ends {
-                    template.replace("{}", &placeholders)
-                } else {
-                    template.replacen("{}", &placeholders, 1)
-                };
-                let bound: Vec<SqlValue> = if *both_ends {
-                    let mut doubled = params.clone();
-                    doubled.extend(params.iter().cloned());
-                    doubled
-                } else {
-                    params.clone()
-                };
-                self.exec(&sql, &bound)
-                    .map_err(|err| StoreError::new(format!("prune {}: {}", label, err)))?;
+            self.exec("BEGIN IMMEDIATE", &[])?;
+            let batch_result: Result<()> = (|| {
+                for (label, template, both_ends) in ARTICLE_REFS {
+                    let sql = if *both_ends {
+                        template.replace("{}", &placeholders)
+                    } else {
+                        template.replacen("{}", &placeholders, 1)
+                    };
+                    let bound: Vec<SqlValue> = if *both_ends {
+                        let mut doubled = params.clone();
+                        doubled.extend(params.iter().cloned());
+                        doubled
+                    } else {
+                        params.clone()
+                    };
+                    self.exec(&sql, &bound)
+                        .map_err(|err| StoreError::new(format!("prune {}: {}", label, err)))?;
+                }
+                // Full text first, while `articles` still holds the values the index
+                // was built from, then the row itself. If the batch FTS delete fails
+                // (e.g. one row was never indexed), fall back to per-row FTS deletion so
+                // indexed rows are still cleaned up and don't become ghost FTS5 entries.
+                let fts = FTS_DELETE.replacen("{}", &placeholders, 1);
+                if self.exec(&fts, &params).is_err() {
+                    report.fts_refused_batches += 1;
+                    let single_fts = FTS_DELETE.replacen("{}", "?", 1);
+                    for id in &ids {
+                        let _ = self.exec(&single_fts, &[SqlValue::Integer(*id)]);
+                    }
+                }
+                self.detach_alerts(&placeholders, &params)?;
+                let delete = format!("DELETE FROM articles WHERE id IN ({})", placeholders);
+                self.exec(&delete, &params)
+                    .map_err(|err| StoreError::new(format!("prune articles: {}", err)))?;
+                Ok(())
+            })();
+            match batch_result {
+                Ok(()) => {
+                    self.exec("COMMIT", &[])?;
+                }
+                Err(err) => {
+                    let _ = self.exec("ROLLBACK", &[]);
+                    return Err(err);
+                }
             }
-            // Full text first, while `articles` still holds the values the index
-            // was built from, then the row itself.
-            let fts = FTS_DELETE.replacen("{}", &placeholders, 1);
-            if self.exec(&fts, &params).is_err() {
-                // FTS5 refused the batch (see FTS_DELETE). The statement is
-                // atomic, so nothing changed; count it and keep pruning.
-                report.fts_refused_batches += 1;
-            }
-            self.detach_alerts(&placeholders, &params)?;
-            let delete = format!("DELETE FROM articles WHERE id IN ({})", placeholders);
-            self.exec(&delete, &params)
-                .map_err(|err| StoreError::new(format!("prune articles: {}", err)))?;
             total += ids.len();
             if ids.len() < chunk {
                 break;
             }
         }
         if total > 0 {
-            // A thread whose members are all gone is noise.
+            // A thread whose members are all gone is noise. `NOT EXISTS` is NULL-safe.
             self.exec(
-                "DELETE FROM threads WHERE id NOT IN (SELECT thread_id FROM article_threads)",
+                "DELETE FROM threads WHERE NOT EXISTS (\
+                 SELECT 1 FROM article_threads WHERE article_threads.thread_id = threads.id)",
                 &[],
             )?;
         }

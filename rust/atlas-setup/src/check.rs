@@ -69,7 +69,9 @@ pub fn all_ok(lines: &[Line]) -> bool {
 /// Presence, never a launch: starting it would open a GPU surface on a machine that may
 /// have no session, and would answer a different question than the one this row asks.
 fn window(root: &Path) -> Line {
-    let path = root.join("rust").join("target").join("release").join(exe("atlas-desktop"));
+    let bundled = root.join("bin").join(exe("atlas-desktop"));
+    let dev = root.join("rust").join("target").join("release").join(exe("atlas-desktop"));
+    let path = if bundled.is_file() { bundled } else { dev };
     match std::fs::metadata(&path) {
         Ok(meta) if meta.is_file() => {
             Line::ok("window", format!("{} ({})", path.display(), size_text(meta.len())))

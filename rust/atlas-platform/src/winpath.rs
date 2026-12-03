@@ -556,7 +556,8 @@ pub fn inside(base: &str, target: &str, os: Os) -> bool {
 /// Does this text still climb after normalisation — that is, is it a relative
 /// path whose `..` survives because there is no root to clamp it?
 pub fn climbs_out(text: &str) -> bool {
-    normalise(text).starts_with("..")
+    let norm = normalise(text);
+    norm == ".." || norm.starts_with("../")
 }
 
 /// The components of a path, prefix excluded, in order.

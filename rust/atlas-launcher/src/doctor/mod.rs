@@ -188,6 +188,7 @@ pub fn check(paths: &Paths) -> Report {
     let mut checks: Vec<Check> = Vec::new();
     checks.push(checks::toolchain_check());
     checks.push(checks::window_check(paths));
+    checks.push(checks::agent_check(paths));
     let config = config_check(paths);
     let config_value = config.clone();
     checks.push(checks::model_check(paths, config_value.as_ref()));

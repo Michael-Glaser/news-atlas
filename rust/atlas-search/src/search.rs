@@ -104,7 +104,7 @@ impl Search {
         let now = self.clock.now();
         // An arithmetic guard, not a policy: the caller's window is used as
         // given, but a nonsense `since` cannot overflow the subtraction.
-        let max_age_s = now.saturating_sub(since).clamp(1, MAX_HOURS * 86_400 * 10);
+        let max_age_s = now.saturating_sub(since).clamp(1, MAX_HOURS * 3_600 * 10);
         self.ask(
             query,
             Ask {
@@ -155,7 +155,12 @@ impl Search {
 
         let markup = html::scan(&answer.body);
         let page = cards::cards(&markup);
-        let outcome = extract::extract(&page, &url, &engine_host, &*self.rules);
+        let base = if answer.final_url.is_empty() {
+            &url
+        } else {
+            &answer.final_url
+        };
+        let outcome = extract::extract(&page, base, &engine_host, &*self.rules);
         let found = outcome.candidates.len();
         let (parsed, navigation, refused, duplicates) = (
             outcome.parsed,

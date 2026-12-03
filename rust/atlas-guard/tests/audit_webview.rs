@@ -140,7 +140,8 @@ fn wry_is_named_in_one_manifest_and_one_source_file() {
                 .strip_prefix(rust_dir())
                 .unwrap_or(&path)
                 .display()
-                .to_string();
+                .to_string()
+                .replace('\\', "/");
             (shown, std::fs::read_to_string(&path).unwrap_or_default())
         })
         .collect();

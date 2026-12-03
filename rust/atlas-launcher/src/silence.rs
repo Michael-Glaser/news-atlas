@@ -22,7 +22,7 @@
 use std::path::Path;
 
 use crate::llama::{spawn, Invocation, LOG_DISABLE};
-use crate::supervise::{ModelProcess, SpawnedChild};
+use crate::supervise::SpawnedChild;
 
 /// How long a fresh model server has to survive before the launcher believes its
 /// argv was accepted.
@@ -68,10 +68,10 @@ pub struct Started {
 ///   log is not silenced, and the flag cannot make it so.
 pub fn start(invocation: &Invocation, root: &Path, log: &Path) -> Result<Started, String> {
     let mut child = spawn(invocation, root, log)?;
-    let died = died_within(&mut child, START_GRACE);
-    let refused = died.is_some() && asks_for_silence(invocation);
+    let failed = failed_within(&mut child, START_GRACE);
+    let refused = failed && asks_for_silence(invocation);
     if !refused {
-        // Either it is loading, or it died for a reason the flag cannot explain.
+        // Either it is loading, or it exited cleanly / for a reason the flag cannot explain.
         // Both are the supervisor's business: it reports the exit and restarts once.
         return Ok(Started {
             child,
@@ -88,20 +88,20 @@ pub fn start(invocation: &Invocation, root: &Path, log: &Path) -> Result<Started
     })
 }
 
-/// Did `child` exit within `grace`? `None` means it is still running (or that its
-/// status cannot be read, which is the supervisor's to report).
+/// Did `child` exit with a *non-zero* status within `grace`?
 ///
-/// Polled, never `wait`ed on: a stop request must not be stuck behind a model load.
-fn died_within(child: &mut SpawnedChild, grace: std::time::Duration) -> Option<String> {
+/// A clean exit (`status.success()`) is not a `--log-disable` refusal, so only a
+/// failing exit returns `true`. Polled, never `wait`ed on.
+fn failed_within(child: &mut SpawnedChild, grace: std::time::Duration) -> bool {
     let deadline = std::time::Instant::now() + grace;
     loop {
-        match ModelProcess::try_wait(child) {
-            Ok(Some(status)) => return Some(status),
+        match child.try_wait_status() {
+            Ok(Some(status)) => return !status.success(),
             Ok(None) => {}
-            Err(_) => return None,
+            Err(_) => return false,
         }
         if std::time::Instant::now() >= deadline {
-            return None;
+            return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

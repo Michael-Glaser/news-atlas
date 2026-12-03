@@ -287,10 +287,11 @@ pub fn acquire(data_dir: &Path, owner: &Owner) -> Result<Held, LockError> {
     match file.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
-            return Err(LockError::Held {
-                owner: parse_owner(&before),
-                path,
-            })
+            // On Windows, mandatory byte-range locking causes `read_to_string` above to
+            // fail with ERROR_LOCK_VIOLATION while another handle holds `try_lock()`.
+            // Fall back to the companion `.owner` file written beside `atlas.lock`.
+            let owner = parse_owner(&before).or_else(|| read_owner_sidecar(&path));
+            return Err(LockError::Held { owner, path });
         }
         Err(TryLockError::Error(error)) => {
             return Err(LockError::Io {
@@ -299,11 +300,13 @@ pub fn acquire(data_dir: &Path, owner: &Owner) -> Result<Held, LockError> {
             })
         }
     }
-    let previous = parse_owner(&before);
+    let previous = parse_owner(&before).or_else(|| read_owner_sidecar(&path));
+    let record_text = lock_file_text(owner);
     let _ = file.set_len(0);
     let _ = file.seek(SeekFrom::Start(0));
-    let _ = file.write_all(lock_file_text(owner).as_bytes());
+    let _ = file.write_all(record_text.as_bytes());
     let _ = file.flush();
+    write_owner_sidecar(&path, &record_text);
     Ok(Held {
         file,
         directory,
@@ -392,7 +395,55 @@ fn open_record(path: &Path) -> Result<File, LockError> {
 /// "an instance that did not write its name" and never an error, and never a
 /// reason to open something that is not the file this module writes.
 fn read_record(path: &Path) -> Option<Owner> {
-    let file = open_record(path).ok()?;
+    if let Some(file) = atlas_platform::private::open_readonly_nofollow(path) {
+        if file.metadata().map(|m| m.is_file()).unwrap_or(false) {
+            let mut text = String::new();
+            if (&file).take(MAX_RECORD_BYTES).read_to_string(&mut text).is_ok() {
+                if let Some(owner) = parse_owner(&text) {
+                    return Some(owner);
+                }
+            }
+        }
+    }
+    read_owner_sidecar(path)
+}
+
+fn owner_sidecar_path(lock_path: &Path) -> PathBuf {
+    let mut name = lock_path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".owner");
+    lock_path.with_file_name(name)
+}
+
+fn write_owner_sidecar(lock_path: &Path, text: &str) {
+    let sidecar = owner_sidecar_path(lock_path);
+    if atlas_platform::private::is_link(&sidecar) {
+        return;
+    }
+    let mut opts = atlas_platform::private::create_options();
+    opts.truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let nf = atlas_platform::private::no_follow_flag();
+        if nf != 0 {
+            opts.custom_flags(nf);
+        }
+    }
+    if let Ok(mut f) = opts.open(&sidecar) {
+        let _ = f.write_all(text.as_bytes());
+        let _ = f.flush();
+    }
+}
+
+fn read_owner_sidecar(lock_path: &Path) -> Option<Owner> {
+    let sidecar = owner_sidecar_path(lock_path);
+    let file = atlas_platform::private::open_readonly_nofollow(&sidecar)?;
+    if !file.metadata().map(|m| m.is_file()).unwrap_or(false) {
+        return None;
+    }
     let mut text = String::new();
     (&file).take(MAX_RECORD_BYTES).read_to_string(&mut text).ok()?;
     parse_owner(&text)

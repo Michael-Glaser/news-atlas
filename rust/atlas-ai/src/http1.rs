@@ -457,13 +457,13 @@ fn read_head(stream: TcpStream, deadline: Deadline, max_body: usize) -> Result<R
             ));
         }
         head.extend_from_slice(&scratch[..n]);
-        if head.len() > MAX_HEADER_BYTES {
-            return Err(AiError::Protocol(format!(
-                "the response headers are over the {} byte cap",
-                MAX_HEADER_BYTES
-            )));
-        }
         if let Some((end, consumed)) = header_end(&head) {
+            if end > MAX_HEADER_BYTES {
+                return Err(AiError::Protocol(format!(
+                    "the response headers are over the {} byte cap",
+                    MAX_HEADER_BYTES
+                )));
+            }
             let block = head[..end].to_vec();
             let mut rest = head[consumed..].to_vec();
             let (status, headers) = parse_head(&block)?;
@@ -485,14 +485,14 @@ fn read_head(stream: TcpStream, deadline: Deadline, max_body: usize) -> Result<R
                     // The header remainder is body bytes, capped at the length.
                     rest.truncate(n);
                     response.left = n - rest.len();
-                    if n == 0 {
-                        response.eof = true;
-                    } else if response.left == 0 {
+                    if n == 0 || response.left == 0 {
                         response.eof = true;
                     }
+                    response.read_total = rest.len();
                     response.pending = rest;
                 }
                 Framing::UntilEof => {
+                    response.read_total = rest.len();
                     response.pending = rest;
                 }
                 Framing::Chunked => {
@@ -501,10 +501,23 @@ fn read_head(stream: TcpStream, deadline: Deadline, max_body: usize) -> Result<R
                     if done {
                         response.eof = true;
                     }
+                    response.read_total = decoded.len();
                     response.pending = decoded;
                 }
             }
+            if response.read_total > response.max_body {
+                return Err(AiError::Protocol(format!(
+                    "the response body is over the {} byte cap",
+                    response.max_body
+                )));
+            }
             return Ok(response);
+        }
+        if head.len() > MAX_HEADER_BYTES {
+            return Err(AiError::Protocol(format!(
+                "the response headers are over the {} byte cap",
+                MAX_HEADER_BYTES
+            )));
         }
     }
 }

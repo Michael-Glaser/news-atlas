@@ -1720,7 +1720,7 @@ impl Atlas {
             }
             crate::views::reader::Action::Ask => {
                 self.chat.draft(question_about(&story));
-                self.page = Page::Chat;
+                self.set_page(Page::Chat);
             }
             crate::views::reader::Action::Tag => {
                 // The agent reads and classifies; the window only says which page. A failure

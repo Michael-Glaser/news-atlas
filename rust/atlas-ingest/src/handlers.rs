@@ -880,12 +880,25 @@ fn t_web_search(pipeline: &Pipeline, args: &Map<String, Value>) -> Result<Value,
 }
 
 fn t_web_open(pipeline: &Pipeline, args: &Map<String, Value>) -> Result<Value, String> {
+    let raw_url = match args.get("url") {
+        Some(Value::String(s)) => s.trim().to_string(),
+        None | Some(Value::Null) => return Err("url is required".to_string()),
+        Some(_) => return Err("url must be a string".to_string()),
+    };
+    if raw_url.is_empty() {
+        return Err("url is required".to_string());
+    }
     let args = Args::new(args);
-    let url = args.required_text("url", 2_048)?;
     let max_chars = args.int("max_chars", Some(6_000), 500, 20_000)?;
-    let gated = crate::gate_url(&url);
+    let gated = crate::gate_url(&raw_url);
     if gated.is_empty() {
-        return Ok(json!({ "error": crate::url_error(&url), "ok": false }));
+        let reason = crate::url_error(&raw_url);
+        let reason = if reason.is_empty() {
+            "url is required".to_string()
+        } else {
+            reason
+        };
+        return Ok(json!({ "error": reason, "ok": false }));
     }
     let page = pipeline.open_page(&gated, max_chars as usize);
     if !page.error.is_empty() || page.text.trim().is_empty() {

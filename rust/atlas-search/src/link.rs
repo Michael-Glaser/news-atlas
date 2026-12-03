@@ -151,11 +151,17 @@ pub fn resolve(href: &str, base: &str) -> Option<Url> {
     if raw.is_empty() || raw.starts_with('#') {
         return None;
     }
-    // A `javascript:` / `mailto:` / `data:` href is not a result.
+    // A `javascript:` / `mailto:` / `data:` href is not a result, whereas a relative
+    // link like `?time=12:30` has `?` or `#` before `:` and is not a scheme.
     let low = raw.to_ascii_lowercase();
     if let Some(colon) = low.find(':') {
         let scheme = &low[..colon];
-        if !scheme.is_empty() && !scheme.contains('/') && scheme != "http" && scheme != "https" {
+        let is_valid_scheme = !scheme.is_empty()
+            && scheme.as_bytes()[0].is_ascii_alphabetic()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+        if is_valid_scheme && scheme != "http" && scheme != "https" {
             return None;
         }
     }

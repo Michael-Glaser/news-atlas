@@ -373,8 +373,7 @@ impl Client {
             // its own terms first. An answer that names an encoding anyway is a
             // server ignoring the request, and its bytes are not the text the
             // content type promised. Refused by name, so a log line is actionable.
-            let encoding = header_of(&response, "content-encoding");
-            if !encoding.is_empty() && !encoding.eq_ignore_ascii_case("identity") {
+            if let Some(encoding) = non_identity_encoding(&response) {
                 page.error = Some(format!("compressed response refused ({})", encoding));
                 return page;
             }
@@ -463,6 +462,19 @@ fn agent_for(
         DefaultConnector::default(),
         FilteredResolver::new(Arc::clone(lookup), class),
     )
+}
+
+/// Return the first non-empty, non-`identity` token across all `Content-Encoding` headers.
+fn non_identity_encoding(response: &ureq::http::Response<ureq::Body>) -> Option<String> {
+    for value in response.headers().get_all("content-encoding") {
+        let raw = String::from_utf8_lossy(value.as_bytes());
+        for token in raw.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+            if !token.eq_ignore_ascii_case("identity") {
+                return Some(token.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// The `Location`/`Content-Type`/`Content-Encoding` of a response as text, lossily.

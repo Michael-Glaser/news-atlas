@@ -123,12 +123,35 @@ impl SetupFile {
         let Some(dir) = self.path.parent() else {
             return Err(format!("{} has no directory", self.path.display()));
         };
-        fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+        if !dir.exists() {
+            if let Err(error) = atlas_platform::private::create_dir(dir) {
+                if error.kind() != std::io::ErrorKind::AlreadyExists {
+                    fs::create_dir_all(dir)
+                        .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+                }
+            }
+        }
         let staged = staged(&self.path);
         let text = format!("{value}\n");
-        if let Err(error) = fs::write(&staged, text) {
-            let _ = fs::remove_file(&staged);
-            return Err(format!("cannot write {}: {error}", staged.display()));
+        let _ = fs::remove_file(&staged);
+        {
+            use std::io::Write;
+            let mut opts = atlas_platform::private::create_new_options();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                let nf = atlas_platform::private::no_follow_flag();
+                if nf != 0 {
+                    opts.custom_flags(nf);
+                }
+            }
+            let mut file = opts
+                .open(&staged)
+                .map_err(|error| format!("cannot write {}: {error}", staged.display()))?;
+            if let Err(error) = file.write_all(text.as_bytes()).and_then(|_| file.flush()) {
+                let _ = fs::remove_file(&staged);
+                return Err(format!("cannot write {}: {error}", staged.display()));
+            }
         }
         if let Err(error) = fs::rename(&staged, &self.path) {
             let _ = fs::remove_file(&staged);

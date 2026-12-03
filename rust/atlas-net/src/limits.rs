@@ -79,11 +79,19 @@ pub fn read_capped_error<R: Read>(
 /// `collector._document_type_ok()`: can this content type be a page or a feed?
 /// An empty header counts as yes, because plenty of servers send none.
 pub fn is_document_type(content_type: &str) -> bool {
-    let low = content_type.trim().to_ascii_lowercase();
-    if low.is_empty() {
+    let media = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if media.is_empty() {
         return true;
     }
-    DOCUMENT_TYPES.iter().any(|marker| low.contains(marker))
+    if media == "image/svg+xml" || media.starts_with("application/vnd.openxmlformats-officedocument.") {
+        return false;
+    }
+    DOCUMENT_TYPES.iter().any(|marker| media.contains(marker))
 }
 
 #[cfg(test)]

@@ -208,10 +208,17 @@ pub fn accepted_at(file: &Path, what: &str) -> bool {
 }
 
 /// The same, against a named file, so a caller inside this module keeps its own name.
+///
+/// Strictly read-only: if the queue file does not exist yet, returns `false` without
+/// creating `data/` or `data/requests.db` on disk.
 pub fn accepted_in(file: &Path, what: &str) -> bool {
-    let Ok(connection) = open(file) else {
+    if !file.is_file() {
+        return false;
+    }
+    let Ok(connection) = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
         return false;
     };
+    let _ = connection.busy_timeout(std::time::Duration::from_secs(5));
     connection
         .query_row(
             "SELECT 1 FROM acceptance WHERE what = ?1",

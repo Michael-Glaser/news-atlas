@@ -62,6 +62,27 @@ pub fn window_check(paths: &Paths) -> Check {
     }
 }
 
+/// The agent binary (`atlas-monitor`): `atlas start` refuses to boot without it.
+pub fn agent_check(paths: &Paths) -> Check {
+    let release = crate::window::release_dir(paths);
+    match crate::agent::binary(paths) {
+        Some(binary) => Check::ok("agent", format!("{}", binary.display())),
+        None => Check::fail(
+            "agent",
+            crate::agent::missing_line(paths),
+            format!(
+                "cargo build --release --offline --locked -p atlas-monitor (from {}); \
+                 nothing is downloaded",
+                release
+                    .parent()
+                    .and_then(|path| path.parent())
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| release.display().to_string())
+            ),
+        ),
+    }
+}
+
 /// `atlas-config`'s settings, when they load at all.
 pub(super) fn config_check(paths: &Paths) -> Option<atlas_config::Config> {
     atlas_config::Config::load_at(paths).ok()
@@ -195,6 +216,14 @@ pub fn sqlite_check(paths: &Paths) -> Check {
                 "a database in {} opens, writes and reads back (bundled SQLite, file removed again)",
                 paths.data_dir.display()
             ),
+        ),
+        Ok(1) if !removed => Check::fail(
+            "sqlite",
+            format!(
+                "the probe wrote and read back 1 row, but could not remove {}",
+                probe.display()
+            ),
+            format!("remove {} and check permissions on {}", probe.display(), paths.data_dir.display()),
         ),
         Ok(rows) => Check::fail(
             "sqlite",

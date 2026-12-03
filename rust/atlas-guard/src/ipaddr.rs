@@ -198,9 +198,9 @@ pub(crate) fn embedded_v4(seg: &[u16; 8]) -> Option<u32> {
     if seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0xffff && seg[5] == 0 {
         return Some(v4(seg[6], seg[7]));
     }
-    // 64:ff9b::/96 and 64:ff9b:1::/48 both keep the IPv4 in the last 32 bits.
-    // A literal inside 64:ff9b::/32 but outside both prefixes is judged the
-    // same way: the answer is then conservative, which is the right direction.
+    // 64:ff9b::/96 (RFC 6052 well-known NAT64) and 64:ff9b:1::/48 (RFC 8215 local-use NAT64)
+    // both carry an IPv4 in the last 32 bits; `is_private_v6` rejects 64:ff9b:1::/48
+    // unconditionally before falling through to `embedded_v4`.
     if seg[0] == 0x0064 && seg[1] == 0xff9b && (seg[2] == 0 || seg[2] == 1) {
         return Some(v4(seg[6], seg[7]));
     }
@@ -213,6 +213,9 @@ pub(crate) fn embedded_v4(seg: &[u16; 8]) -> Option<u32> {
 pub(crate) fn is_private_v6(seg: &[u16; 8]) -> bool {
     if seg.iter().all(|v| *v == 0) {
         return true; // ::
+    }
+    if seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001 {
+        return true; // 64:ff9b:1::/48 local-use NAT64 (RFC 8215)
     }
     if (seg[0] & 0xfe00) == 0xfc00 {
         return true; // fc00::/7 unique local
@@ -250,10 +253,12 @@ pub(crate) fn is_private_v6(seg: &[u16; 8]) -> bool {
     if seg[0] == 0x3fff && (seg[1] & 0xf000) == 0 {
         return true; // 3fff::/20 documentation (RFC 9637)
     }
-    match embedded_v4(seg) {
-        Some(ip) => is_private_v4(ip),
-        None => false,
+    if let Some(ip) = embedded_v4(seg) {
+        return is_private_v4(ip);
     }
+    // Only global unicast (2000::/3) is publicly routable; reserved/unallocated
+    // prefixes (e.g. 5f00::/16 SRv6, fe00::/9, 0:0:1::) are non-global.
+    (seg[0] & 0xe000) != 0x2000
 }
 
 #[cfg(test)]

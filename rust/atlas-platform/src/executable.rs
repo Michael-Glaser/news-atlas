@@ -92,7 +92,14 @@ pub fn has_executable_extension(path: &Path, pathext: &str) -> bool {
         .split(';')
         .map(|ext| ext.trim())
         .filter(|ext| !ext.is_empty())
-        .any(|ext| name.ends_with(&ext.to_ascii_lowercase()))
+        .any(|ext| {
+            let low = ext.to_ascii_lowercase();
+            if low.starts_with('.') {
+                name.ends_with(&low)
+            } else {
+                name.ends_with(&format!(".{}", low))
+            }
+        })
 }
 
 /// The candidates a `PATH` search would try, in order — the pure form.

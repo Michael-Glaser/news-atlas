@@ -658,7 +658,8 @@ fn no_child_is_started_through_a_shell_and_none_inherits_the_environment() {
                 if statement.contains("command_with(") {
                     assert!(
                         statement.contains("spawn_env")
-                            || statement.contains("child::environment"),
+                            || statement.contains("child::environment")
+                            || statement.contains("child::gui_environment"),
                         "{}::{} builds a child with an environment that is not \
                          `atlas_config::spawn_env` — the allowlist is the only environment a \
                          child may see:\n{}",
@@ -981,7 +982,7 @@ fn the_processes_this_crate_starts_are_exactly_these_and_none_binds_a_wildcard()
         .expect("llama.rs is read");
     let llama_code = code_without_comments(&llama);
     assert!(
-        llama_code.contains("Command::new(&invocation.program)"),
+        llama_code.contains("command_with(&invocation.program,"),
         "the model server must be started from the invocation's resolved program"
     );
     assert!(

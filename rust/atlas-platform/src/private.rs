@@ -437,11 +437,42 @@ pub fn create_dir(path: impl AsRef<Path>) -> std::io::Result<()> {
 
 /// `O_NOFOLLOW` for the platform that has it.
 ///
-/// Linux spells it `0o400000`; macOS and the BSDs share `0x0100`. Windows has no
-/// such flag (`0`), and there the canonicalised path is what guarantees the file
-/// that is opened is the file that was checked.
+/// Linux `O_NOFOLLOW` varies by architecture (`0o100000` on aarch64/arm/powerpc,
+/// `0x20000` on sparc/mips, `0o400000` on x86_64/x86/riscv64/s390x); macOS and the
+/// BSDs share `0x0100`. Windows has no such flag (`0`), and there the canonicalised
+/// path is what guarantees the file that is opened is the file that was checked.
 pub fn no_follow_flag() -> i32 {
-    if cfg!(target_os = "linux") {
+    if cfg!(all(
+        target_os = "linux",
+        any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64"
+        )
+    )) {
+        0o100000
+    } else if cfg!(all(
+        target_os = "linux",
+        any(
+            target_arch = "sparc",
+            target_arch = "sparc64",
+            target_arch = "mips",
+            target_arch = "mips64"
+        )
+    )) {
+        0x20000
+    } else if cfg!(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64",
+            target_arch = "riscv32",
+            target_arch = "s390x",
+            target_arch = "loongarch64"
+        )
+    )) {
         0o400000
     } else if cfg!(any(
         target_os = "macos",
@@ -473,11 +504,36 @@ pub fn no_follow_supported() -> bool {
 /// device (a console, a serial line) can wait too: a file in `public/` whose
 /// name is served but whose type is a pipe would park the request thread inside
 /// `open` with no timeout. With this flag the open answers at once and the
-/// caller's "is it a regular file" test decides. On Linux it is `0o4000`; on
-/// macOS and the BSDs `0x0004`; a platform missing from the table gets `0`, and
-/// a caller must not then claim the open cannot block.
+/// caller's "is it a regular file" test decides. On Linux it is `0o4000` on most
+/// architectures (`0x80` on mips, `0x4000` on sparc); on macOS and the BSDs
+/// `0x0004`; a platform missing from the table gets `0`, and a caller must not
+/// then claim the open cannot block.
 pub fn nonblock_flag() -> i32 {
-    if cfg!(target_os = "linux") {
+    if cfg!(all(
+        target_os = "linux",
+        any(target_arch = "mips", target_arch = "mips64")
+    )) {
+        0x0080
+    } else if cfg!(all(
+        target_os = "linux",
+        any(target_arch = "sparc", target_arch = "sparc64")
+    )) {
+        0x4000
+    } else if cfg!(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "riscv64",
+            target_arch = "riscv32",
+            target_arch = "s390x",
+            target_arch = "loongarch64"
+        )
+    )) {
         0o4000
     } else if cfg!(any(
         target_os = "macos",

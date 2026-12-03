@@ -18,8 +18,13 @@ $ErrorActionPreference = "Continue"
 $ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ROOT
 
+$BIN_DIR = Join-Path $ROOT "bin"
 $RELEASE = Join-Path $ROOT "rust\target\release"
-$DESKTOP = Join-Path $RELEASE "atlas-desktop.exe"
+$DESKTOP = if (Test-Path (Join-Path $BIN_DIR "atlas-desktop.exe")) {
+    Join-Path $BIN_DIR "atlas-desktop.exe"
+} else {
+    Join-Path $RELEASE "atlas-desktop.exe"
+}
 $MANIFEST = Join-Path $ROOT "rust\Cargo.toml"
 
 function Say($m) { Write-Host "[run] $m" }
@@ -39,7 +44,7 @@ if ($args.Count -gt 0) {
         Write-Host "serves no page: the web frontend and the port it served are retired."
         exit 0
     }
-    Die "the native window takes no arguments (it is not `atlas start` any more): .\run.ps1"
+    Die "the native window takes no arguments (it is not 'atlas start' any more): .\run.ps1"
 }
 
 if (-not (Test-Path $DESKTOP)) {

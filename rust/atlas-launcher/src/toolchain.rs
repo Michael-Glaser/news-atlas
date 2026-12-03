@@ -192,7 +192,11 @@ mod tests {
         // still agree on the program these tests were started with.
         let cargo = locate("ATLAS_LAUNCHER_NO_SUCH_VAR", "cargo")
             .expect("these tests are run by a cargo that is on this machine");
-        assert_eq!(cargo.file_name().unwrap().to_string_lossy(), "cargo");
+        let name = cargo.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
+        assert!(
+            name == "cargo" || name == "cargo.exe",
+            "expected cargo binary, got {name}"
+        );
         assert!(atlas_platform::executable::is_executable(&cargo), "{}", cargo.display());
         // A program that is nowhere is `None`, not a guess.
         assert_eq!(

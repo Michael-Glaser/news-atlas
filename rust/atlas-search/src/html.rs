@@ -214,9 +214,12 @@ pub fn scan(src: &str) -> Markup {
                 ..
             } => {
                 // Inside `script`/`style`/`noscript` every token is script text,
-                // including the `<a href>` a page hides in a string literal.
-                if !removed.is_empty() {
-                    if atlas_core::htmlscan::is_removed(name) && !self_closing {
+                // including the `<a href>` or `<style>` a page hides in a string literal.
+                // Never push inner tags when inside raw-text `script` or `style`.
+                if let Some(top) = removed.last() {
+                    let raw_text = top.eq_ignore_ascii_case("script")
+                        || top.eq_ignore_ascii_case("style");
+                    if !raw_text && atlas_core::htmlscan::is_removed(name) && !self_closing {
                         removed.push(name);
                     }
                     continue;

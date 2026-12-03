@@ -1,0 +1,177 @@
+# ATLAS Windows 11 x64 Release Packager
+#
+# Builds the four release Rust binaries and portable llama-server.exe (if not already built),
+# stages a clean self-contained release folder, and produces:
+#   dist\ATLAS-<Version>-windows-x64.zip
+#   dist\ATLAS-<Version>-windows-x64.zip.sha256
+#
+# Usage:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-win64.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-win64.ps1 -Version v1.0.0 -SkipBuild
+param(
+    [string]$Version = "v1.0.0",
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = "Stop"
+$ROOT = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+Set-Location $ROOT
+
+$MANIFEST    = Join-Path $ROOT "rust\Cargo.toml"
+$RELEASE_DIR = Join-Path $ROOT "rust\target\release"
+$LLAMA_SRC   = Join-Path $ROOT "tools\llama.cpp"
+$LLAMA_BUILD = Join-Path $LLAMA_SRC "build-win64"
+$LLAMA_EXE   = Join-Path $LLAMA_BUILD "bin\llama-server.exe"
+$BIN_LOCAL   = Join-Path $ROOT "bin\llama-server.exe"
+
+$PACKAGE_NAME = "ATLAS-$Version-windows-x64"
+$DIST_DIR     = Join-Path $ROOT "dist"
+$STAGE_DIR    = Join-Path $DIST_DIR "staging\$PACKAGE_NAME"
+$ZIP_PATH     = Join-Path $DIST_DIR "$PACKAGE_NAME.zip"
+$SHA_PATH     = "$ZIP_PATH.sha256"
+
+if (-not $SkipBuild) {
+    Write-Host "[package] Building Rust release binaries (locked)..."
+    & cargo build --release --offline --locked --manifest-path $MANIFEST `
+        -p atlas-launcher -p atlas-desktop -p atlas-monitor -p atlas-setup
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[package] Offline build failed; retrying once with network (--locked)..."
+        & cargo build --release --locked --manifest-path $MANIFEST `
+            -p atlas-launcher -p atlas-desktop -p atlas-monitor -p atlas-setup
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo build --release failed with exit code $LASTEXITCODE"
+        }
+    }
+
+    if (-not (Test-Path $LLAMA_EXE) -and -not (Test-Path $BIN_LOCAL)) {
+        if (-not (Test-Path (Join-Path $LLAMA_SRC "CMakeLists.txt"))) {
+            throw "tools\llama.cpp is missing. Clone https://github.com/ggml-org/llama.cpp.git into tools\llama.cpp first."
+        }
+        Write-Host "[package] Building portable Windows x64 llama-server.exe..."
+        & cmake -S $LLAMA_SRC -B $LLAMA_BUILD -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DGGML_NATIVE=OFF `
+            -DLLAMA_BUILD_TESTS=OFF `
+            -DLLAMA_BUILD_EXAMPLES=OFF `
+            -DLLAMA_BUILD_SERVER=ON `
+            -DLLAMA_CURL=OFF `
+            "-DCMAKE_C_FLAGS=-D_WIN32_WINNT=0x0A00" `
+            "-DCMAKE_CXX_FLAGS=-D_WIN32_WINNT=0x0A00" `
+            "-DCMAKE_EXE_LINKER_FLAGS=-static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic"
+        if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+        & cmake --build $LLAMA_BUILD --target llama-server -j
+        if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
+    }
+}
+
+$llamaSource = if (Test-Path $LLAMA_EXE) {
+    $LLAMA_EXE
+} elseif (Test-Path (Join-Path $LLAMA_BUILD "bin\Release\llama-server.exe")) {
+    Join-Path $LLAMA_BUILD "bin\Release\llama-server.exe"
+} elseif (Test-Path $BIN_LOCAL) {
+    $BIN_LOCAL
+} else {
+    throw "llama-server.exe not found in $LLAMA_BUILD or $BIN_LOCAL"
+}
+
+$requiredBins = @(
+    "atlas.exe",
+    "atlas-desktop.exe",
+    "atlas-monitor.exe",
+    "atlas-setup.exe"
+)
+foreach ($bin in $requiredBins) {
+    $full = Join-Path $RELEASE_DIR $bin
+    if (-not (Test-Path $full)) {
+        throw "Missing release binary: $full"
+    }
+}
+
+Write-Host "[package] Staging $PACKAGE_NAME..."
+if (Test-Path $STAGE_DIR) {
+    Remove-Item -Recurse -Force $STAGE_DIR
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $STAGE_DIR "bin") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $STAGE_DIR "data") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $STAGE_DIR "models") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $STAGE_DIR "public\vendor") | Out-Null
+
+# Launcher scripts & legal/docs
+foreach ($file in @("ATLAS.bat", "ATLAS.ps1", "run.ps1", "LICENSE", "NOTICE", "THIRD-PARTY.md", "README.md")) {
+    $src = Join-Path $ROOT $file
+    if (Test-Path $src) {
+        Copy-Item -LiteralPath $src -Destination (Join-Path $STAGE_DIR $file)
+    }
+}
+
+# Compiled Rust binaries + llama-server.exe
+foreach ($bin in $requiredBins) {
+    Copy-Item -LiteralPath (Join-Path $RELEASE_DIR $bin) -Destination (Join-Path $STAGE_DIR "bin\$bin")
+}
+Copy-Item -LiteralPath $llamaSource -Destination (Join-Path $STAGE_DIR "bin\llama-server.exe")
+
+# Copy any sibling DLLs beside llama-server.exe (if dynamically linked)
+$llamaDir = Split-Path -Parent $llamaSource
+Get-ChildItem -Path $llamaDir -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $STAGE_DIR "bin\$($_.Name)")
+}
+
+# Copy any required MinGW runtime DLLs (direct + transitive, e.g. libgomp-1.dll -> libgcc_s_seh-1.dll)
+# so llama-server.exe and Rust binaries run on clean Windows 11 machines with zero dev tools.
+$gccCmd = Get-Command gcc -ErrorAction SilentlyContinue
+$objdumpCmd = Get-Command objdump -ErrorAction SilentlyContinue
+if ($gccCmd -and $objdumpCmd) {
+    $mingwBin = Split-Path -Parent $gccCmd.Source
+    $queue = [System.Collections.Generic.Queue[string]]::new()
+    Get-ChildItem -Path (Join-Path $STAGE_DIR "bin") -Filter "*.exe" | ForEach-Object {
+        $queue.Enqueue($_.FullName)
+    }
+    $visited = @{}
+    $neededDlls = @{}
+    while ($queue.Count -gt 0) {
+        $binary = $queue.Dequeue()
+        if ($visited.ContainsKey($binary)) { continue }
+        $visited[$binary] = $true
+        $imports = & $objdumpCmd.Source -p $binary | Select-String "DLL Name:"
+        foreach ($line in $imports) {
+            if ($line.Line -match "DLL Name:\s+(\S+)") {
+                $dll = $Matches[1]
+                $candidate = Join-Path $mingwBin $dll
+                if ((Test-Path $candidate) -and (-not $neededDlls.ContainsKey($dll))) {
+                    $neededDlls[$dll] = $candidate
+                    $queue.Enqueue($candidate)
+                }
+            }
+        }
+    }
+    foreach ($entry in $neededDlls.GetEnumerator()) {
+        Write-Host "[package] Bundling runtime DLL: $($entry.Key)"
+        Copy-Item -LiteralPath $entry.Value -Destination (Join-Path $STAGE_DIR "bin\$($entry.Key)")
+    }
+}
+
+# Runtime data & map assets (never include personal atlas.db / config.json / logs)
+$countries = Join-Path $ROOT "data\countries.json"
+if (Test-Path $countries) {
+    Copy-Item -LiteralPath $countries -Destination (Join-Path $STAGE_DIR "data\countries.json")
+}
+$geojson = Join-Path $ROOT "public\vendor\ne_50m_countries.geojson"
+if (-not (Test-Path $geojson)) {
+    throw "Missing required map outlines: $geojson"
+}
+Copy-Item -LiteralPath $geojson -Destination (Join-Path $STAGE_DIR "public\vendor\ne_50m_countries.geojson")
+Set-Content -LiteralPath (Join-Path $STAGE_DIR "models\.gitkeep") -Value ""
+
+# Create zip archive
+New-Item -ItemType Directory -Force -Path $DIST_DIR | Out-Null
+if (Test-Path $ZIP_PATH) { Remove-Item -Force $ZIP_PATH }
+Write-Host "[package] Compressing $ZIP_PATH..."
+Compress-Archive -Path $STAGE_DIR -DestinationPath $ZIP_PATH -CompressionLevel Optimal
+
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $ZIP_PATH).Hash.ToLowerInvariant()
+Set-Content -LiteralPath $SHA_PATH -Value "$hash  $PACKAGE_NAME.zip" -Encoding Ascii
+
+$sizeMB = [math]::Round(((Get-Item -LiteralPath $ZIP_PATH).Length / 1MB), 2)
+Write-Host "[package] Done: $ZIP_PATH ($sizeMB MB)"
+Write-Host "[package] SHA-256: $hash"

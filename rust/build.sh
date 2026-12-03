@@ -39,25 +39,22 @@ if ! cargo build --release --offline --locked; then
   echo "The offline build failed: on a fresh machine the crate cache is empty."
   echo "Retrying once with the network — dependencies are fetched at BUILD time only."
   if ! cargo build --release --locked; then
-    echo "Build failed. Run rust/target/release/atlas doctor for the missing piece."
+    echo "Build failed. Check the compiler error above or verify your Rust toolchain."
     exit 1
   fi
 fi
 
-# The binaries the app runs, and nothing else: a missing one is a sentence. The
-# first is the product's face (the egui window); the rest are the engines it and
-# `atlas` spawn. The engine list is `atlas_web::native::REQUIRED` — one list,
-# checked in two places, so they cannot disagree.
+# The binaries the app runs, and nothing else: a missing one is a sentence.
 missing=0
-for binary in atlas-desktop atlas atlas-guard atlas-core atlas-text atlas-net atlas-store \
-              atlas-places atlas-graph atlas-topics atlas-dates; do
+for binary in atlas-desktop atlas atlas-monitor atlas-setup atlas-guard atlas-core atlas-text \
+              atlas-net atlas-store atlas-places atlas-graph atlas-topics atlas-dates; do
   if [ ! -x "$ROOT/target/release/$binary" ]; then
     printf 'missing after build: rust/target/release/%s\n' "$binary"
     missing=1
   fi
 done
 [ "$missing" -eq 0 ] || exit 1
-echo "Built: rust/target/release (atlas-desktop, atlas + the nine engines it spawns)"
+echo "Built: rust/target/release (atlas-desktop, atlas, atlas-monitor, atlas-setup + the nine engines)"
 
 # The policy gate: no fetch primitive may reach shipped code, and no listener may
 # be pinned anywhere but loopback. `atlas-config audit` is the Rust implementation

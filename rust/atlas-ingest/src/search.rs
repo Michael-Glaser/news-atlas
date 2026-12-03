@@ -402,14 +402,14 @@ pub fn unwrap_click_through(link: &str) -> String {
 /// *returned* link looks public) and only the hidden value says the item is bad.
 fn wrapped_target(link: &str) -> Option<String> {
     let (_, query) = link.split_once('?')?;
-    // A feed is XML: an ampersand arrives as `&amp;`, and the value itself may be
-    // escaped once more (`url=http%3A%2F%2F…`).
+    // A feed is XML: an ampersand may arrive as `&amp;`, and the value itself may be
+    // percent-encoded (`url=http%3A%2F%2F…`). Decode XML entities once (not twice).
     let query = atlas_guard::text::decode_entities(query);
     for pair in query.split('&') {
         let Some((_, value)) = pair.split_once('=') else {
             continue;
         };
-        let decoded = percent_decode(&atlas_guard::text::decode_entities(value));
+        let decoded = percent_decode(value);
         let decoded = decoded.trim();
         if looks_like_address(decoded) {
             return Some(decoded.to_string());
@@ -462,10 +462,13 @@ pub fn parse_feed(document: &str) -> Vec<SearchHit> {
     } else {
         document
     };
+    // ASCII lowercase preserves exact byte offsets and UTF-8 char boundaries even for
+    // characters like `İ` (U+0130) or `ẞ` (U+1E9E), and computing it once avoids O(N²).
+    let lower = text.to_ascii_lowercase();
     let mut hits: Vec<SearchHit> = Vec::new();
     let mut index = 0usize;
     while hits.len() < MAX_ITEMS {
-        let (start, end, tag) = match next_block(text, index) {
+        let (start, end, tag) = match next_block(&lower, index) {
             Some(found) => found,
             None => break,
         };
@@ -492,12 +495,30 @@ pub fn parse_feed(document: &str) -> Vec<SearchHit> {
     hits
 }
 
+/// Find `<name` where the character after `name` ends the tag name (whitespace, `>`, or `/`).
+fn find_open_tag(lower: &str, from: usize, name: &str) -> Option<usize> {
+    let needle = format!("<{name}");
+    let mut pos = from;
+    while let Some(rel) = lower[pos..].find(&needle) {
+        let start = pos + rel;
+        let after = start + needle.len();
+        let boundary = lower
+            .as_bytes()
+            .get(after)
+            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/');
+        if boundary {
+            return Some(start);
+        }
+        pos = after;
+    }
+    None
+}
+
 /// The next `<item>` or `<entry>` block: `(start_of_inner, end_of_inner, name)`.
-fn next_block(text: &str, from: usize) -> Option<(usize, usize, &'static str)> {
-    let lower = text.to_lowercase();
+fn next_block(lower: &str, from: usize) -> Option<(usize, usize, &'static str)> {
     let (open, close) = {
-        let item_at = lower[from..].find("<item").map(|at| from + at);
-        let entry_at = lower[from..].find("<entry").map(|at| from + at);
+        let item_at = find_open_tag(lower, from, "item");
+        let entry_at = find_open_tag(lower, from, "entry");
         match (item_at, entry_at) {
             (Some(a), Some(b)) if a < b => (a, "item"),
             (Some(_), Some(b)) => (b, "entry"),
@@ -523,12 +544,11 @@ fn open_name(name: &'static str) -> &'static str {
     }
 }
 
-/// The text of the first of `names`, tags stripped and entities decoded.
+/// The text of the first of `names`, tags stripped and entities decoded once.
 fn first_tag(block: &str, names: &[&str]) -> String {
-    let lower = block.to_lowercase();
+    let lower = block.to_ascii_lowercase();
     for name in names {
-        let open = format!("<{}", name);
-        let Some(start) = lower.find(&open) else {
+        let Some(start) = find_open_tag(&lower, 0, name) else {
             continue;
         };
         let Some(tag_end) = lower[start..].find('>').map(|at| start + at + 1) else {
@@ -548,8 +568,8 @@ fn first_tag(block: &str, names: &[&str]) -> String {
 
 /// The item's link: `<link>…</link>` or `<link href="…"/>`.
 fn link_of(block: &str) -> String {
-    let lower = block.to_lowercase();
-    let Some(start) = lower.find("<link") else {
+    let lower = block.to_ascii_lowercase();
+    let Some(start) = find_open_tag(&lower, 0, "link") else {
         return String::new();
     };
     let Some(tag_end) = lower[start..].find('>').map(|at| start + at + 1) else {
@@ -573,7 +593,7 @@ fn link_of(block: &str) -> String {
 }
 
 fn attribute(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_lowercase();
+    let lower = tag.to_ascii_lowercase();
     let at = lower.find(&format!("{}=", name))?;
     let rest = &tag[at + name.len() + 1..];
     let quote = rest.chars().next()?;
@@ -611,7 +631,9 @@ fn clean_field(text: String) -> String {
         return String::new();
     }
     let stripped = atlas_ai::prompts::strip_tags(&text, 60);
-    atlas_guard::cleantext::inline(&stripped).chars().take(600).collect()
+    // `first_tag` already decoded XML/HTML entities once; use `plain` here so
+    // double-escaped sequences like `&amp;lt;script&amp;gt;` are never decoded twice.
+    atlas_guard::cleantext::plain(&stripped).chars().take(600).collect()
 }
 
 fn floor_boundary(text: &str, limit: usize) -> usize {

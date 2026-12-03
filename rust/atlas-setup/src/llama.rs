@@ -158,17 +158,24 @@ fn configure_argv(source: &Path) -> Vec<OsString> {
     ]
 }
 
-/// `cmake --build <src>/build --target llama-server -j <jobs>`, one argument per
-/// element.
+/// `cmake --build <src>/build [--config Release] --target llama-server -j <jobs>`,
+/// one argument per element.
 fn build_argv(source: &Path, jobs: usize) -> Vec<OsString> {
-    vec![
+    let mut args = vec![
         OsString::from("--build"),
         source.join("build").into_os_string(),
+    ];
+    if cfg!(windows) {
+        args.push(OsString::from("--config"));
+        args.push(OsString::from("Release"));
+    }
+    args.extend([
         OsString::from("--target"),
         OsString::from("llama-server"),
         OsString::from("-j"),
         OsString::from(jobs.to_string()),
-    ]
+    ]);
+    args
 }
 
 /// How many jobs to hand cmake: the cores this machine has, clamped to 1..=16.
@@ -558,13 +565,25 @@ mod tests {
         }
 
         let build = build_argv(source, 16);
-        assert_eq!(build.len(), 6);
-        assert_eq!(build[0], OsString::from("--build"));
-        assert_eq!(build[1], source.join("build").into_os_string());
-        assert_eq!(build[2], OsString::from("--target"));
-        assert_eq!(build[3], OsString::from("llama-server"));
-        assert_eq!(build[4], OsString::from("-j"));
-        assert_eq!(build[5], OsString::from("16"));
+        if cfg!(windows) {
+            assert_eq!(build.len(), 8);
+            assert_eq!(build[0], OsString::from("--build"));
+            assert_eq!(build[1], source.join("build").into_os_string());
+            assert_eq!(build[2], OsString::from("--config"));
+            assert_eq!(build[3], OsString::from("Release"));
+            assert_eq!(build[4], OsString::from("--target"));
+            assert_eq!(build[5], OsString::from("llama-server"));
+            assert_eq!(build[6], OsString::from("-j"));
+            assert_eq!(build[7], OsString::from("16"));
+        } else {
+            assert_eq!(build.len(), 6);
+            assert_eq!(build[0], OsString::from("--build"));
+            assert_eq!(build[1], source.join("build").into_os_string());
+            assert_eq!(build[2], OsString::from("--target"));
+            assert_eq!(build[3], OsString::from("llama-server"));
+            assert_eq!(build[4], OsString::from("-j"));
+            assert_eq!(build[5], OsString::from("16"));
+        }
         assert!(
             !build.iter().any(|argument| argument.to_string_lossy().contains("--target llama-server")),
             "the target and its argument are never one string"

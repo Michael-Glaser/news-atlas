@@ -64,9 +64,13 @@ fn a_data_dir_whose_last_component_is_not_data_is_the_one_paths_use() {
     );
     // And the JSON the `paths` subcommand publishes says the same thing.
     let published = paths.to_json();
+    let expected = atlas_config::Paths::discover()
+        .data_dir
+        .to_string_lossy()
+        .replace('\\', "/");
     assert_eq!(
         published.get("data_dir").and_then(|value| value.as_str()),
-        Some(atlas_config::Paths::discover().data_dir.to_string_lossy().as_ref())
+        Some(expected.as_str())
     );
 
     // An empty value is "not set" (`atlas_platform::location::data_dir_override`),

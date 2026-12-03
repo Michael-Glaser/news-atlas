@@ -114,18 +114,29 @@ pub fn allowed(url: &str) -> bool {
     if authority.contains('[') || authority.contains(']') {
         return false;
     }
-    // A port, when there is one, is digits after one colon. `host:` and `host:x` are refused
-    // rather than handed to the engine to guess at.
+    // A port, when there is one, is a valid u16 after a single colon.
+    // `host:`, `host:x`, `a:b:80`, and `host:999999999` are all refused.
     let host = match authority.rsplit_once(':') {
         Some((host, port)) => {
-            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+            if port.is_empty()
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+                || host.contains(':')
+            {
                 return false;
             }
             host
         }
         None => authority,
     };
-    !host.is_empty()
+    if host.is_empty()
+        || url
+            .bytes()
+            .any(|b| matches!(b, b'"' | b'\'' | b'`' | b'<' | b'>' | b'|'))
+    {
+        return false;
+    }
+    true
 }
 
 /// Open `url` in a new child view of the window named by the last [`attach`].
@@ -174,6 +185,7 @@ pub fn open(url: &str, rect: egui::Rect) -> Option<Page> {
             .map(|view| Page {
                 url: url.to_string(),
                 view,
+                last_bounds: None,
             });
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -196,6 +208,8 @@ pub struct Page {
     url: String,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     view: wry::WebView,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    last_bounds: Option<egui::Rect>,
 }
 
 impl Page {
@@ -212,9 +226,13 @@ impl Page {
     /// here, once, keeps [`Page::url`] a `&str` instead of a `Result` every caller must handle.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub fn set_bounds(&mut self, rect: egui::Rect) {
-        // A bounds call the engine refuses is not worth a sentence: the view stays where it
-        // was, and the next frame asks again.
-        let _ = self.view.set_bounds(bounds(rect));
+        if self.last_bounds != Some(rect) {
+            // A bounds call the engine refuses is not worth a sentence: the view stays where it
+            // was, and the next frame asks again if the rect changes.
+            if self.view.set_bounds(bounds(rect)).is_ok() {
+                self.last_bounds = Some(rect);
+            }
+        }
         // `about:blank` and the empty string are what a view reports before its first real
         // navigation; they are not somewhere the page has been, so the address that was asked
         // for stays.
@@ -382,15 +400,23 @@ fn parent() -> Option<Parent> {
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn bounds(rect: egui::Rect) -> wry::Rect {
     use wry::dpi::{LogicalPosition, LogicalSize, Position, Size};
-    wry::Rect {
-        position: Position::Logical(LogicalPosition::new(
+    let (x, y, w, h) = if rect.min.x.is_finite()
+        && rect.min.y.is_finite()
+        && rect.max.x.is_finite()
+        && rect.max.y.is_finite()
+    {
+        (
             f64::from(rect.min.x),
             f64::from(rect.min.y),
-        )),
-        size: Size::Logical(LogicalSize::new(
             f64::from(rect.width().max(0.0)),
             f64::from(rect.height().max(0.0)),
-        )),
+        )
+    } else {
+        (0.0, 0.0, 0.0, 0.0)
+    };
+    wry::Rect {
+        position: Position::Logical(LogicalPosition::new(x, y)),
+        size: Size::Logical(LogicalSize::new(w, h)),
     }
 }
 

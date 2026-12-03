@@ -79,7 +79,11 @@ pub fn write_stored(paths: &Paths, stored: &Map<String, Value>) -> Result<(), Co
         serde_json::to_string_pretty(&Value::Object(stored.clone()))
             .unwrap_or_else(|_| "{}".to_string())
     );
-    let tmp = paths.config_file.with_extension("json.tmp");
+    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = paths
+        .config_file
+        .with_extension(format!("json.{}.{}.tmp", std::process::id(), seq));
     let fail = |error: std::io::Error| ConfigError::File {
         origin: origin.clone(),
         detail: format!("cannot be written ({})", error.kind()),
@@ -121,7 +125,31 @@ pub fn write_stored(paths: &Paths, stored: &Map<String, Value>) -> Result<(), Co
     file.write_all(body.as_bytes()).map_err(fail)?;
     file.flush().map_err(fail)?;
     drop(file);
-    std::fs::rename(&tmp, &paths.config_file).map_err(fail)?;
+    let mut last_err = None;
+    for attempt in 0..5u32 {
+        match std::fs::rename(&tmp, &paths.config_file) {
+            Ok(()) => {
+                last_err = None;
+                break;
+            }
+            Err(error)
+                if cfg!(windows)
+                    && error.kind() == std::io::ErrorKind::PermissionDenied
+                    && attempt < 4 =>
+            {
+                last_err = Some(error);
+                std::thread::sleep(std::time::Duration::from_millis(15 * u64::from(attempt + 1)));
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(fail(error));
+            }
+        }
+    }
+    if let Some(error) = last_err {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(fail(error));
+    }
     ensure_file(&paths.config_file);
     Ok(())
 }

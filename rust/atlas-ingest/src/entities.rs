@@ -488,12 +488,12 @@ fn strip_possessive(text: &str) -> String {
 
 /// Drop a trailing `, Inc.` / ` Corp.` / ` GmbH`.
 fn strip_corp_suffix(text: &str) -> String {
-    let lower = text.to_lowercase();
+    let lower = text.to_ascii_lowercase();
     for suffix in CORP_SUFFIXES {
         if !lower.ends_with(suffix) {
             continue;
         }
-        let cut = lower.len() - suffix.len();
+        let cut = text.len() - suffix.len();
         // the suffix must be its own word: `[,\s]+` before it
         let head = &text[..cut];
         let trimmed = head.trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace());

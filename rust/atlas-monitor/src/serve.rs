@@ -191,6 +191,8 @@ pub struct Serve<'a> {
     native: &'a Native,
     clock: &'a dyn Clock,
     report: &'a dyn Report,
+    /// Per-monitor failure backoff: `monitor_id -> (consecutive_failures, retry_after_epoch)`.
+    monitor_backoff: std::sync::Mutex<std::collections::HashMap<i64, (u32, i64)>>,
 }
 
 impl<'a> Serve<'a> {
@@ -205,6 +207,7 @@ impl<'a> Serve<'a> {
             native,
             clock,
             report,
+            monitor_backoff: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -220,8 +223,14 @@ impl<'a> Serve<'a> {
     pub fn step_while(&self, stop: &crate::stop::Stop) -> Pass {
         let mut ran = 0usize;
         ran += self.drain_fast_topics();
+        if stop.requested() {
+            return if ran == 0 { Pass::Idle } else { Pass::Ran(ran) };
+        }
         ran += self.claim_and_run(stop);
-        ran += self.run_due();
+        if stop.requested() {
+            return if ran == 0 { Pass::Idle } else { Pass::Ran(ran) };
+        }
+        ran += self.run_due(stop);
         if ran == 0 {
             Pass::Idle
         } else {
@@ -310,7 +319,13 @@ impl<'a> Serve<'a> {
             let (acted, label) = self.apply_topic_add(&request.payload);
             let ms = started.elapsed().as_millis() as u64;
             let acted = Acted { ms, ..acted };
-            let _ = self.queue.finish(request.id, acted.error.as_deref());
+            if let Err(error) = self.queue.finish(request.id, acted.error.as_deref()) {
+                eprintln!(
+                    "atlas-monitor: could not mark request #{} done: {}",
+                    request.id,
+                    crate::error::scrub(&error.to_string())
+                );
+            }
             self.report.line(&line("topic_add", Some(request.id), &acted));
             if let Some(path) = self.status_path() {
                 let note = match (&acted.error, label) {
@@ -458,15 +473,24 @@ impl<'a> Serve<'a> {
             return None;
         }
         let now = self.clock.now_epoch();
+        let backoff = self.monitor_backoff.lock().ok();
         self.native
             .service
             .list()
             .ok()?
             .iter()
             .filter(|monitor| monitor.active && monitor.cadence_minutes > 0)
-            .map(|monitor| match monitor.last_run_epoch() {
-                None => 0,
-                Some(last) => (last + monitor.cadence_minutes.saturating_mul(60) - now).max(0),
+            .map(|monitor| {
+                let cadence_due = match monitor.last_run_epoch() {
+                    None => 0,
+                    Some(last) => (last + monitor.cadence_minutes.saturating_mul(60) - now).max(0),
+                };
+                let retry_due = backoff
+                    .as_ref()
+                    .and_then(|map| map.get(&monitor.id))
+                    .map(|&(_, retry_after)| (retry_after - now).max(0))
+                    .unwrap_or(0);
+                cadence_due.max(retry_due)
             })
             .min()
     }
@@ -516,7 +540,13 @@ impl<'a> Serve<'a> {
             let acted = Acted { ms, ..acted };
             // Finished before the line is printed: a reader that sees `stored: 2` and then
             // kills the process finds the row closed, not claimed by nobody.
-            let _ = self.queue.finish(request.id, acted.error.as_deref());
+            if let Err(error) = self.queue.finish(request.id, acted.error.as_deref()) {
+                eprintln!(
+                    "atlas-monitor: could not mark request #{} done: {}",
+                    request.id,
+                    crate::error::scrub(&error.to_string())
+                );
+            }
             self.report
                 .line(&line(&kind, Some(request.id), &acted));
             self.refresh_briefs(&kind, &acted, newest);
@@ -536,7 +566,7 @@ impl<'a> Serve<'a> {
     }
 
     /// Run every monitor that is due at this instant, one report each.
-    fn run_due(&self) -> usize {
+    fn run_due(&self, stop: &crate::stop::Stop) -> usize {
         let due = match self.native.service.tick(false) {
             Ok(tick) => tick.due,
             // Same rule: stderr, once per pass, and the loop keeps running — the monitors
@@ -552,6 +582,17 @@ impl<'a> Serve<'a> {
         };
         let mut ran = 0usize;
         for monitor_id in due {
+            if stop.requested() {
+                break;
+            }
+            let now = self.clock.now_epoch();
+            if let Ok(map) = self.monitor_backoff.lock() {
+                if let Some(&(_, retry_after)) = map.get(&monitor_id) {
+                    if now < retry_after {
+                        continue;
+                    }
+                }
+            }
             let started = Instant::now();
             if let Some(path) = self.status_path() {
                 let name = self.monitor_label(monitor_id);
@@ -566,6 +607,15 @@ impl<'a> Serve<'a> {
             }
             let newest = crate::brief::newest_article(self.native.service.store().as_ref());
             let report = self.native.service.run(monitor_id, Reason::Scheduler);
+            if let Ok(mut map) = self.monitor_backoff.lock() {
+                if report.error.is_some() {
+                    let failures = map.get(&monitor_id).map(|&(n, _)| n).unwrap_or(0);
+                    let delay = (30i64 << failures.min(5)).min(900);
+                    map.insert(monitor_id, (failures.saturating_add(1), self.clock.now_epoch() + delay));
+                } else {
+                    map.remove(&monitor_id);
+                }
+            }
             let acted = Acted {
                 tool: report.research.tool.clone(),
                 ms: started.elapsed().as_millis() as u64,

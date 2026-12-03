@@ -16,10 +16,19 @@ $ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ROOT
 
 $MANIFEST = Join-Path $ROOT "rust\Cargo.toml"
+$BIN_DIR  = Join-Path $ROOT "bin"
 $RELEASE  = Join-Path $ROOT "rust\target\release"
-$DESKTOP  = Join-Path $RELEASE "atlas-desktop.exe"
-$SETUP    = Join-Path $RELEASE "atlas-setup.exe"
-$LAUNCHER = Join-Path $RELEASE "atlas.exe"
+
+function Resolve-AppBinary($name) {
+    $bundled = Join-Path $BIN_DIR $name
+    if (Test-Path $bundled) { return $bundled }
+    return (Join-Path $RELEASE $name)
+}
+
+$DESKTOP  = Resolve-AppBinary "atlas-desktop.exe"
+$SETUP    = Resolve-AppBinary "atlas-setup.exe"
+$LAUNCHER = Resolve-AppBinary "atlas.exe"
+$MONITOR  = Resolve-AppBinary "atlas-monitor.exe"
 
 function Say($line) { Write-Host $line }
 function Stop-Here($line) {
@@ -42,16 +51,18 @@ try {
     Stop-Here "ATLAS cannot write into this folder ($ROOT). Move the whole ATLAS folder into your own user folder, for example Documents, and start ATLAS.bat again."
 }
 
-# --- 1. the Rust tools ---------------------------------------------------------------
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    Say "One thing is missing: the Rust tools ATLAS is built with."
-    Say "Go to https://rustup.rs, follow the single step there,"
-    Say "then double-click ATLAS.bat again."
-    Stop-Here "the Rust tools are not installed yet."
-}
-
-# --- 2. build, if this copy has never been built -------------------------------------
-if ((-not (Test-Path $DESKTOP)) -or (-not (Test-Path $SETUP)) -or (-not (Test-Path $LAUNCHER))) {
+# --- 1 & 2. build from source only if pre-built binaries are not already present -----
+$needsBuild = (-not (Test-Path $DESKTOP)) -or (-not (Test-Path $SETUP)) -or (-not (Test-Path $LAUNCHER)) -or (-not (Test-Path $MONITOR))
+if ($needsBuild) {
+    if (-not (Test-Path $MANIFEST)) {
+        Stop-Here "one or more ATLAS binaries are missing from bin\. Extract the complete release zip again and start ATLAS.bat."
+    }
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        Say "One thing is missing: the Rust tools ATLAS is built with."
+        Say "Go to https://rustup.rs, follow the single step there,"
+        Say "then double-click ATLAS.bat again."
+        Stop-Here "the Rust tools are not installed yet."
+    }
     Say "Building ATLAS on this PC. This happens once and takes a few minutes."
     & cargo build --release --offline --locked --manifest-path $MANIFEST
     if ($LASTEXITCODE -ne 0) {
@@ -64,6 +75,10 @@ if ((-not (Test-Path $DESKTOP)) -or (-not (Test-Path $SETUP)) -or (-not (Test-Pa
     }
     Say "Built."
     Say ""
+    $DESKTOP  = Resolve-AppBinary "atlas-desktop.exe"
+    $SETUP    = Resolve-AppBinary "atlas-setup.exe"
+    $LAUNCHER = Resolve-AppBinary "atlas.exe"
+    $MONITOR  = Resolve-AppBinary "atlas-monitor.exe"
 }
 
 # --- 3. the licence, the model, the model server -------------------------------------

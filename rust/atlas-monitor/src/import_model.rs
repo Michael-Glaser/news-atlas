@@ -66,6 +66,18 @@ pub fn binary(paths: &atlas_config::Paths) -> Option<PathBuf> {
     if atlas_platform::executable::is_executable(&local) {
         return Some(local);
     }
+    let bundled = atlas_platform::host::app_binary(paths.root.join("bin"), BINARY_NAME);
+    if atlas_platform::executable::is_executable(&bundled) {
+        return Some(bundled);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = atlas_platform::host::app_binary(dir, BINARY_NAME);
+            if atlas_platform::executable::is_executable(&sibling) {
+                return Some(sibling);
+            }
+        }
+    }
     atlas_platform::executable::on_path(BINARY_NAME)
 }
 

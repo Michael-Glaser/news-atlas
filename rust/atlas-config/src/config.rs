@@ -623,16 +623,29 @@ pub fn model_path(config: &Config, paths: &Paths) -> String {
         Ok(entries) => entries,
         Err(_) => return String::new(),
     };
+    let models_real = std::fs::canonicalize(&paths.models_dir).ok();
     let mut found: Vec<String> = entries
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
         .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(|name| name.to_ascii_lowercase().ends_with(".gguf"))
-                    .unwrap_or(false)
+            let Ok(meta) = std::fs::metadata(path) else {
+                return false;
+            };
+            if !meta.is_file() {
+                return false;
+            }
+            if let Some(ref root_real) = models_real {
+                let Ok(real) = std::fs::canonicalize(path) else {
+                    return false;
+                };
+                if !real.starts_with(root_real) {
+                    return false;
+                }
+            }
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.to_ascii_lowercase().ends_with(".gguf"))
+                .unwrap_or(false)
         })
         .map(|path| show(&path))
         .collect();

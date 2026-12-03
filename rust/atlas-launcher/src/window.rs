@@ -48,15 +48,24 @@ pub fn release_dir(paths: &Paths) -> PathBuf {
         .join("release")
 }
 
-/// The window binary: this workspace's build first, then `PATH`.
-///
-/// In that order because a checkout is the normal case and `PATH` is the installed
-/// one; both are answers to "which program draws the window", and a build that is
-/// missing there is reported rather than searched for anywhere else.
+/// The window binary: sibling in `bin/` (packaged release), workspace `target/release`,
+/// then `PATH`.
 pub fn binary(paths: &Paths) -> Option<PathBuf> {
     let local = atlas_platform::host::app_binary(release_dir(paths), BINARY_NAME);
     if atlas_platform::executable::is_executable(&local) {
         return Some(local);
+    }
+    let bundled = atlas_platform::host::app_binary(paths.root.join("bin"), BINARY_NAME);
+    if atlas_platform::executable::is_executable(&bundled) {
+        return Some(bundled);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = atlas_platform::host::app_binary(dir, BINARY_NAME);
+            if atlas_platform::executable::is_executable(&sibling) {
+                return Some(sibling);
+            }
+        }
     }
     atlas_platform::executable::on_path(BINARY_NAME)
 }
@@ -101,8 +110,10 @@ impl Window {
         // child it starts. The groups the environment is *built* from stay
         // `atlas-config`'s ([`atlas_config::spawn_env`]) because that is the place that
         // says out loud which variable it refused to pass.
-        let mut command =
-            atlas_platform::child::command_with(&program, &atlas_config::spawn_env(&[]));
+        let mut command = atlas_platform::child::command_with(
+            &program,
+            &atlas_platform::child::gui_environment(&[]).env,
+        );
         // The window takes no argument: it is the product and reads its own root from the
         // working directory below, so nothing from a command line can aim it elsewhere.
         command.current_dir(&paths.root).stdin(Stdio::null());

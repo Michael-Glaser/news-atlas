@@ -83,13 +83,18 @@ pub fn run(
                     on(Event::Delta(http::Delta::Answer(text)));
                 }
             };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                on(Event::Done(Err(deadline_sentence())));
+                return;
+            }
             http::ask_streaming(
                 model_url,
                 system,
                 &conversation,
                 &menu,
                 budget,
-                http::TURN_TIMEOUT,
+                http::TURN_TIMEOUT.min(remaining),
                 &mut sink,
             )
         };
@@ -103,9 +108,9 @@ pub fn run(
         };
         if reply.tool_calls.is_empty() {
             let mut whole = reply;
-            // The page drew the reasoning of every step; the finished line keeps all of it
-            // rather than only the step that happened to answer.
-            if whole.thinking.trim().is_empty() {
+            // The page drew the reasoning of every step; keep the accumulated multi-step
+            // reasoning rather than discarding earlier steps when the final step also thought.
+            if !thinking.trim().is_empty() {
                 whole.thinking = thinking;
             }
             on(Event::Done(Ok(whole)));
@@ -123,13 +128,20 @@ pub fn run(
             asked,
             http::ToolCall::wire(&reply.tool_calls),
         ));
+        // Prevent indirect prompt injection: once any untrusted archive content has been
+        // returned to the model in this turn, refuse `add_topic` writes to `requests.db`.
+        let untrusted_seen = conversation.iter().any(|m| m.role == "tool");
         for call in &reply.tool_calls {
             on(Event::Tool(format!("looking up: {}", call.label())));
-            // A refused name, a bad argument and an empty answer are all the same thing to
-            // the loop: text the model reads before it answers again.
-            let result = match tools::call(archive, &call.name, &call.arguments) {
-                Ok(answer) => answer,
-                Err(sentence) => sentence,
+            let result = if call.name == "add_topic" && untrusted_seen {
+                "Refused: add_topic cannot be triggered automatically after reading archive \
+                 content. Ask the reader to add the topic from the Topics page."
+                    .to_string()
+            } else {
+                match tools::call(archive, &call.name, &call.arguments) {
+                    Ok(answer) => answer,
+                    Err(sentence) => sentence,
+                }
             };
             conversation.push(http::Message::tool(call.id.clone(), result));
         }

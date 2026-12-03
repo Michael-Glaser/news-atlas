@@ -56,6 +56,18 @@ pub fn openable(url: &str) -> Option<&str> {
     if host.contains('@') || host.contains('\\') {
         return None;
     }
+    if !host.starts_with('[') {
+        if let Some((name, port)) = host.rsplit_once(':') {
+            if name.is_empty()
+                || name.contains(':')
+                || port.is_empty()
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return None;
+            }
+        }
+    }
     // Anything a terminal, a shell, a file system or another URL parser could read
     // differently, plus the characters that let stored text differ from what it looks
     // like. `\u{200B}` and `\u{202E}` are the interesting ones: they are not control

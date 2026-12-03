@@ -30,16 +30,12 @@ pub fn capture(program: &Path, args: &[String], timeout: Duration) -> Result<Str
     if !program.is_file() {
         return Err(format!("{} does not exist", program.display()));
     }
-    let mut command = Command::new(program);
+    let mut command = atlas_platform::child::command_with(program, &atlas_config::spawn_env(&[]));
     command
         .args(args)
-        .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    for (name, value) in atlas_config::spawn_env(&[]) {
-        command.env(name, value);
-    }
     let mut child = command
         .spawn()
         .map_err(|error| format!("cannot run {}: {}", program.display(), error))?;
@@ -191,8 +187,11 @@ fn politely(pid: u32) -> bool {
             .stderr(Stdio::null())
             .spawn();
         if let Ok(mut killer) = spawned {
-            let _ = killer.wait();
-            return true;
+            if let Ok(status) = killer.wait() {
+                if status.success() {
+                    return true;
+                }
+            }
         }
     }
     false

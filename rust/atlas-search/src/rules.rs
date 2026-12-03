@@ -328,10 +328,22 @@ fn engine(path: &Path, op: &str) -> Command {
 /// is killed after [`ENGINE_TIMEOUT`] — this crate spawns the process, so killing
 /// it is its own business and nobody else's.
 fn run(path: &Path, op: &str, payload: String) -> Option<String> {
+    const MAX_STDOUT_BYTES: usize = 2 * 1024 * 1024;
     let mut child = engine(path, op).spawn().ok()?;
+    let pipe = match child.stdout.take() {
+        Some(p) => p,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::with_capacity(4096);
+        let _ = pipe.take((MAX_STDOUT_BYTES + 1) as u64).read_to_end(&mut out);
+        out
+    });
     if let Some(mut stdin) = child.stdin.take() {
-        // The payload is a few hundred bytes, far below a pipe buffer: this
-        // cannot block, so no writer thread is needed.
         let _ = stdin.write_all(payload.as_bytes());
         let _ = stdin.flush();
     }
@@ -340,6 +352,7 @@ fn run(path: &Path, op: &str, payload: String) -> Option<String> {
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
+                    let _ = reader.join();
                     return None;
                 }
                 break;
@@ -348,6 +361,7 @@ fn run(path: &Path, op: &str, payload: String) -> Option<String> {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = reader.join();
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(1));
@@ -355,12 +369,15 @@ fn run(path: &Path, op: &str, payload: String) -> Option<String> {
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = reader.join();
                 return None;
             }
         }
     }
-    let mut out = Vec::with_capacity(4096);
-    child.stdout.take()?.read_to_end(&mut out).ok()?;
+    let out = reader.join().ok()?;
+    if out.len() > MAX_STDOUT_BYTES {
+        return None;
+    }
     String::from_utf8(out).ok()
 }
 

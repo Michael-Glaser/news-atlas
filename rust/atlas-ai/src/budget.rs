@@ -89,18 +89,23 @@ impl Budgets {
     pub fn new(context: u64, reasoning: u64, answer: u64) -> (Budgets, Vec<String>) {
         let mut notes = Vec::new();
         let context = clamp(
-            context as usize,
+            usize::try_from(context).unwrap_or(usize::MAX),
             CONTEXT_RANGE,
             "model_context",
             &mut notes,
         );
         let reasoning = clamp(
-            reasoning as u32,
+            u32::try_from(reasoning).unwrap_or(u32::MAX),
             REASONING_RANGE,
             "model_reasoning",
             &mut notes,
         );
-        let answer = clamp(answer as u32, ANSWER_RANGE, "model_answer", &mut notes);
+        let answer = clamp(
+            u32::try_from(answer).unwrap_or(u32::MAX),
+            ANSWER_RANGE,
+            "model_answer",
+            &mut notes,
+        );
         (
             Budgets {
                 context,

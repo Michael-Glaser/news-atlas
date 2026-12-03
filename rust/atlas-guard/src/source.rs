@@ -153,13 +153,15 @@ impl SourceFile {
                         continue;
                     }
                     compact.push(ch);
-                    line_of.push(start + offset + 1);
+                    for _ in 0..ch.len_utf8() {
+                        line_of.push(start + offset + 1);
+                    }
                 }
             }
             for at in occurrences(&compact, &target) {
                 let first = line_of.get(at).copied().unwrap_or(start + 1);
                 let last = line_of
-                    .get(at + target.chars().count() - 1)
+                    .get(at + target.len().saturating_sub(1))
                     .copied()
                     .unwrap_or(first);
                 if out
@@ -221,6 +223,42 @@ fn code_part_of(line: &str, in_block: &mut bool) -> String {
             *in_block = true;
             index += 2;
             continue;
+        }
+        if (ch == 'r' || (ch == 'b' && chars.get(index + 1) == Some(&'r')))
+            && (index == 0
+                || !(chars[index - 1].is_ascii_alphanumeric() || chars[index - 1] == '_'))
+        {
+            let mut probe = index + if ch == 'b' { 2 } else { 1 };
+            let mut hashes = 0usize;
+            while chars.get(probe) == Some(&'#') {
+                hashes += 1;
+                probe += 1;
+            }
+            if chars.get(probe) == Some(&'"') {
+                for &c in &chars[index..=probe] {
+                    out.push(c);
+                }
+                index = probe + 1;
+                while index < chars.len() {
+                    let inner = chars[index];
+                    out.push(inner);
+                    index += 1;
+                    if inner == '"' {
+                        let mut matched = 0usize;
+                        while matched < hashes && chars.get(index + matched) == Some(&'#') {
+                            matched += 1;
+                        }
+                        if matched == hashes {
+                            for _ in 0..hashes {
+                                out.push('#');
+                            }
+                            index += hashes;
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
         }
         if ch == '"' {
             out.push(ch);
@@ -531,12 +569,17 @@ pub fn code_of(text: &str) -> String {
         let code = code_without_literals(line, &mut open);
         let opens = code.matches('{').count() as i32;
         let closes = code.matches('}').count() as i32;
-        if skipping.is_none() && line.trim_start().starts_with("#[cfg(test)]") {
+        if skipping.is_none() && code.trim_start().starts_with("#[cfg(test)]") {
             awaiting_block = true;
             out.push('\n');
             continue;
         }
         if awaiting_block {
+            let trimmed = code.trim();
+            if trimmed.is_empty() || trimmed.starts_with("#[") {
+                out.push('\n');
+                continue;
+            }
             awaiting_block = false;
             // The item after the attribute: a `mod tests {` (the usual case) or a
             // one-line function.
@@ -695,7 +738,8 @@ fn test_only_modules(declarer: &str, text: &str) -> Vec<String> {
             continue;
         }
         let dir = module_dir(declarer);
-        out.push(format!("{}/{}", dir, name));
+        out.push(format!("{}/{}.rs", dir, name));
+        out.push(format!("{}/{}/", dir, name));
     }
     out
 }
@@ -998,7 +1042,17 @@ mod comment_tests {
             "atlas-net/src/lib.rs",
             "#[cfg(test)]\nmod server;\n\npub mod fetch;\n",
         );
-        assert_eq!(declared, vec!["atlas-net/src/server".to_string()]);
+        assert_eq!(
+            declared,
+            vec![
+                "atlas-net/src/server.rs".to_string(),
+                "atlas-net/src/server/".to_string(),
+            ]
+        );
+        let set: BTreeSet<String> = declared.into_iter().collect();
+        assert!(is_test_only("atlas-net/src/server.rs", &set));
+        assert!(is_test_only("atlas-net/src/server/mod.rs", &set));
+        assert!(!is_test_only("atlas-net/src/server_prod.rs", &set));
         // A shipped module is not marked.
         assert!(test_only_modules("atlas-net/src/lib.rs", "pub mod fetch;\n").is_empty());
         // `#[cfg(not(test))]` is the opposite of test-only.

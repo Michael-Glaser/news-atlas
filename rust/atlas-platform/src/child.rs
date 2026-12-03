@@ -23,7 +23,6 @@
 //! caller's), it never uses a shell, and it never returns the process
 //! environment itself — only the `Vec` a spawn primitive consumes.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -195,24 +194,43 @@ pub struct Curated {
     pub refused: Vec<String>,
 }
 
+/// Display session variables needed by a GUI child process on POSIX (X11/Wayland).
+pub const ENV_ALLOWLIST_GUI_POSIX: [&str; 5] = [
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "XAUTHORITY",
+    "XDG_SESSION_TYPE",
+];
+
 /// Build the environment for a child of a caller with environment `caller`.
 ///
 /// `caller` is passed in rather than read, so a test can prove exactly what a
 /// child sees — and so this function has no opinion about which process it is in.
 pub fn curate(caller: &[(String, String)], extra: &[(String, String)], os: Os) -> Curated {
-    let caller_map: BTreeMap<&str, &str> = caller
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
+    let lookup = |wanted: &str| -> Option<&str> {
+        match os {
+            Os::Windows => caller
+                .iter()
+                .rev()
+                .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+                .map(|(_, value)| value.as_str()),
+            Os::Posix => caller
+                .iter()
+                .rev()
+                .find(|(name, _)| name == wanted)
+                .map(|(_, value)| value.as_str()),
+        }
+    };
     let mut env: Vec<(String, String)> = Vec::new();
     for name in allowed(os) {
-        if let Some(value) = caller_map.get(name) {
+        if let Some(value) = lookup(name) {
             if !value.is_empty() {
                 env.push((name.to_string(), value.to_string()));
             }
         }
     }
-    if !env.iter().any(|(name, _)| name == "PATH") {
+    if !env.iter().any(|(name, _)| name.eq_ignore_ascii_case("PATH")) {
         let fallback = match os {
             Os::Windows => r"C:\Windows\System32",
             Os::Posix => "/usr/bin:/bin",
@@ -220,7 +238,7 @@ pub fn curate(caller: &[(String, String)], extra: &[(String, String)], os: Os) -
         env.push(("PATH".to_string(), fallback.to_string()));
     }
     if os == Os::Posix && !env.iter().any(|(name, _)| name == "TMPDIR") {
-        let fallback = caller_map.get("TMPDIR").copied().unwrap_or("/tmp");
+        let fallback = lookup("TMPDIR").unwrap_or("/tmp");
         let fallback = if fallback.is_empty() { "/tmp" } else { fallback };
         env.push(("TMPDIR".to_string(), fallback.to_string()));
     }
@@ -228,7 +246,10 @@ pub fn curate(caller: &[(String, String)], extra: &[(String, String)], os: Os) -
     for (name, value) in extra {
         // The allowlist names are the caller's own; an extra that repeats one is
         // already what the child gets, so it is accepted, not judged twice.
-        let on_allowlist = allowed(os).contains(&name.as_str());
+        let on_allowlist = allowed(os).iter().any(|a| match os {
+            Os::Windows => a.eq_ignore_ascii_case(name),
+            Os::Posix => *a == name.as_str(),
+        });
         if !valid_extra_name(name) || key_is_secret(name) || (!on_allowlist && key_is_hijack(name)) {
             refused.push(name.clone());
             continue;
@@ -242,12 +263,44 @@ pub fn curate(caller: &[(String, String)], extra: &[(String, String)], os: Os) -
             refused.push(name.clone());
             continue;
         }
-        match env.iter_mut().find(|(seen, _)| seen == name) {
+        match env.iter_mut().find(|(seen, _)| match os {
+            Os::Windows => seen.eq_ignore_ascii_case(name),
+            Os::Posix => seen == name,
+        }) {
             Some(slot) => slot.1 = value.clone(),
             None => env.push((name.clone(), value.clone())),
         }
     }
     Curated { env, refused }
+}
+
+/// Curated environment for a GUI child process (adds POSIX display session variables
+/// from `caller` when present so X11/Wayland windows can open).
+pub fn curate_gui(caller: &[(String, String)], extra: &[(String, String)], os: Os) -> Curated {
+    let mut curated = curate(caller, extra, os);
+    if os == Os::Posix {
+        for name in ENV_ALLOWLIST_GUI_POSIX {
+            if curated.env.iter().any(|(seen, _)| seen == name) {
+                continue;
+            }
+            if let Some((_, value)) = caller.iter().rev().find(|(k, _)| k == name) {
+                if !value.is_empty()
+                    && !value.contains('\0')
+                    && !value.contains('\n')
+                    && !value.contains('\r')
+                    && value.chars().count() <= 4096
+                {
+                    curated.env.push((name.to_string(), value.clone()));
+                }
+            }
+        }
+    }
+    curated
+}
+
+/// [`curate_gui`] for this process.
+pub fn gui_environment(extra: &[(String, String)]) -> Curated {
+    curate_gui(&snapshot(), extra, host::os())
 }
 
 /// [`curate`] for this process: the allowlist built from *this* environment.
@@ -347,6 +400,47 @@ mod tests {
         let names: Vec<&str> = curated.env.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, vec!["PATH"]);
         assert_eq!(curated.env[0].1, r"C:\Windows\System32");
+    }
+
+    #[test]
+    fn windows_curate_matches_mixed_case_caller_env_vars() {
+        let caller = pairs(&[
+            ("Path", r"C:\Windows\System32;C:\Tools"),
+            ("SystemRoot", r"C:\Windows"),
+            ("SystemDrive", "C:"),
+            ("windir", r"C:\Windows"),
+            ("ComSpec", r"C:\Windows\System32\cmd.exe"),
+            ("Secret_Token", "nope"),
+        ]);
+        let curated = curate(&caller, &[], Os::Windows);
+        let map: std::collections::BTreeMap<&str, &str> = curated
+            .env
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(map.get("PATH"), Some(&r"C:\Windows\System32;C:\Tools"));
+        assert_eq!(map.get("SYSTEMROOT"), Some(&r"C:\Windows"));
+        assert_eq!(map.get("SYSTEMDRIVE"), Some(&"C:"));
+        assert_eq!(map.get("WINDIR"), Some(&r"C:\Windows"));
+        assert_eq!(map.get("COMSPEC"), Some(&r"C:\Windows\System32\cmd.exe"));
+        assert!(!map.contains_key("Secret_Token"));
+    }
+
+    #[test]
+    fn curate_gui_preserves_posix_display_vars_without_leaking_secrets() {
+        let caller = pairs(&[
+            ("PATH", "/usr/bin"),
+            ("DISPLAY", ":0"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+            ("GITHUB_TOKEN", "secret"),
+        ]);
+        let curated = curate_gui(&caller, &[], Os::Posix);
+        let names: Vec<&str> = curated.env.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(names.contains(&"DISPLAY"));
+        assert!(names.contains(&"WAYLAND_DISPLAY"));
+        assert!(names.contains(&"XDG_RUNTIME_DIR"));
+        assert!(!names.contains(&"GITHUB_TOKEN"));
     }
 
     #[test]

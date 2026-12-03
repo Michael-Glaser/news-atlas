@@ -69,11 +69,11 @@ fn the_values_the_rules_accept_are_the_values_the_file_holds() {
     // The path survives the resolver behind the save: it is still the file that was checked,
     // not "" (which is what a path outside the project becomes).
     let written = saved["model_local"].as_str().unwrap_or_default();
-    assert_eq!(
-        written,
-        std::fs::canonicalize(&model).expect("canonical").to_string_lossy(),
-        "{saved}"
-    );
+    let expected = std::fs::canonicalize(&model)
+        .expect("canonical")
+        .to_string_lossy()
+        .replace('\\', "/");
+    assert_eq!(written, expected, "{saved}");
     assert_eq!(saved["model_context"], json!(65536));
     assert_eq!(saved["model_answer"], json!(4096));
     assert_eq!(saved["model_gpu_layers"], json!(24));

@@ -186,7 +186,11 @@ pub fn permissions(path: &str) -> PermInfo {
     PermInfo {
         path: facts.path.clone(),
         exists: facts.exists,
-        mode: facts.mode_text(),
+        mode: if facts.exists {
+            facts.mode_text()
+        } else {
+            String::new()
+        },
         world_readable: facts.world_reachable,
         group_readable: facts.group_reachable,
         ok: facts.ok,

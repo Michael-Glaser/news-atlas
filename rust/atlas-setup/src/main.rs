@@ -148,7 +148,11 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
         index += 1;
     }
     // The command is the subcommand as written, or the one a flag-first line carried.
-    let command = positional.clone().unwrap_or(command.clone());
+    let (command, import_arg) = if command == "import-model" {
+        (command.clone(), positional.clone())
+    } else {
+        (positional.clone().unwrap_or(command.clone()), None)
+    };
     let layout = match &flags.root {
         Some(root) => Layout::at(root)?,
         None => Layout::discover()?,
@@ -194,7 +198,7 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
     };
     match command.as_str() {
         "check" => check_now(&layout, flags.verify),
-        "import-model" => match args.get(1) {
+        "import-model" => match import_arg.as_deref() {
             Some(text) => import_model(&layout, text),
             None => Err(Failure::Message(import::usage_line())),
         },
@@ -291,12 +295,19 @@ enum Progress {
 
 /// The model file: consent, then one transfer with the URL printed.
 fn fetch_model(layout: &Layout, flags: &Flags) -> Result<Progress, Failure> {
-    let mut plan = model::load_manifest(&layout.root)?;
+    let mut plan = model::pin(&layout.root)?;
     if let Some(url) = &flags.url {
         plan.url = url.clone();
     }
     if let Some(sha) = &flags.sha256 {
-        plan.sha256 = sha.to_ascii_lowercase();
+        let lower = sha.trim().to_ascii_lowercase();
+        if lower.len() != 64 || !lower.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Failure::Message(format!(
+                "--sha256 must be 64 hexadecimal characters, got {} characters",
+                lower.len()
+            )));
+        }
+        plan.sha256 = lower;
     }
     let (target, _) = model::paths(&plan, &layout.root);
     println!();

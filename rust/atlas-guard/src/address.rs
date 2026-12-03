@@ -150,13 +150,13 @@ pub fn check(raw: &str) -> Verdict {
     if let Some(head) = text.strip_suffix(":*") {
         text = head.to_string();
     }
-    // A zone index ("fe80::1%en0") says nothing about scope safety.
-    if let Some(pos) = text.find('%') {
-        let inner = match text.get(..pos) {
-            Some(head) => head.to_string(),
-            None => text.clone(),
-        };
-        text = inner;
+    // A zone index ("fe80::1%en0") applies only to IPv6 literals, never IPv4 or hostnames.
+    if text.contains(':') {
+        if let Some(pos) = text.find('%') {
+            if let Some(head) = text.get(..pos) {
+                text = head.to_string();
+            }
+        }
     }
     out.ok = true;
     if text == "*" || text == "0.0.0.0" || text == "::" {

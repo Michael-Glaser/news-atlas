@@ -696,7 +696,13 @@ fn read_whole(
         match stream.read(&mut chunk) {
             // The connection ended before the length it promised: half a reply is not one,
             // and the sentence says so instead of handing the bytes on.
-            Ok(0) if head.length.is_some_and(|length| response.len() < head.body_at + length) => {
+            Ok(0)
+                if head.length.is_some_and(|length| {
+                    head.body_at
+                        .checked_add(length)
+                        .map_or(true, |expected| response.len() < expected)
+                }) =>
+            {
                 return Err(broken_chunk())
             }
             Ok(0) => return Ok(()),
@@ -784,13 +790,42 @@ fn whole(response: &[u8]) -> bool {
     };
     let body = &response[head.body_at..];
     if head.chunked {
-        // The last chunk is a zero length line followed by the end of the trailers.
-        return body.ends_with(b"0\r\n\r\n");
+        return chunked_complete(body);
     }
     match head.length {
         Some(length) => body.len() >= length,
         // No length and no chunking: the body ends where the connection does.
         None => false,
+    }
+}
+
+/// Has a chunked body reached its terminal zero-size chunk and trailer terminator?
+fn chunked_complete(body: &[u8]) -> bool {
+    let mut at = 0usize;
+    loop {
+        let Some(offset) = find(&body[at..], b"\r\n") else {
+            return false;
+        };
+        let line_end = at + offset;
+        let Ok(size_text) = std::str::from_utf8(&body[at..line_end]) else {
+            return false;
+        };
+        let size_text = size_text.split(';').next().unwrap_or("").trim();
+        let Ok(size) = usize::from_str_radix(size_text, 16) else {
+            return false;
+        };
+        at = line_end + 2;
+        if size == 0 {
+            let trailers = &body[at..];
+            return trailers.starts_with(b"\r\n") || find(trailers, b"\r\n\r\n").is_some();
+        }
+        let Some(next) = at.checked_add(size).and_then(|s| s.checked_add(2)) else {
+            return false;
+        };
+        if next > body.len() {
+            return false;
+        }
+        at = next;
     }
 }
 
@@ -827,12 +862,13 @@ fn dechunk(body: &[u8]) -> Result<Vec<u8>, String> {
         if size == 0 {
             return Ok(out);
         }
-        let stop = at + size;
-        if stop > body.len() {
+        let stop = at.checked_add(size).ok_or_else(broken_chunk)?;
+        let next = stop.checked_add(2).ok_or_else(broken_chunk)?;
+        if next > body.len() || &body[stop..next] != b"\r\n" {
             return Err(broken_chunk());
         }
         out.extend_from_slice(&body[at..stop]);
-        at = stop + 2;
+        at = next;
     }
 }
 
@@ -900,6 +936,11 @@ impl Framer {
         !self.text.is_empty() && !self.ended
     }
 
+    /// Did a chunked stream end with unparsed chunk bytes still buffered?
+    fn truncated_chunk(&self) -> bool {
+        self.chunked && !self.raw.is_empty() && !self.ended
+    }
+
     /// Move complete chunks out of `raw` and into `text`.
     fn peel_chunks(&mut self) -> Result<(), String> {
         loop {
@@ -916,22 +957,30 @@ impl Framer {
                 self.raw.clear();
                 return Ok(());
             }
-            if self.raw.len() < line_end + 2 + size + 2 {
+            let data_start = line_end + 2;
+            let data_end = data_start.checked_add(size).ok_or_else(broken_chunk)?;
+            let needed = data_end.checked_add(2).ok_or_else(broken_chunk)?;
+            if self.raw.len() < needed {
                 return Ok(());
             }
-            let body: Vec<u8> = self.raw[line_end + 2..line_end + 2 + size].to_vec();
+            if &self.raw[data_end..needed] != b"\r\n" {
+                return Err(broken_chunk());
+            }
+            let body: Vec<u8> = self.raw[data_start..data_end].to_vec();
             self.text.extend_from_slice(&body);
-            self.raw.drain(..line_end + 2 + size + 2);
+            self.raw.drain(..needed);
         }
     }
 }
 
 /// `(end of frame, length of the blank line after it)` for the first whole frame.
 fn frame_end(text: &[u8]) -> Option<(usize, usize)> {
-    if let Some(end) = find(text, b"\n\n") {
-        return Some((end, 2));
+    match (find(text, b"\n\n"), find(text, b"\r\n\r\n")) {
+        (Some(lf), Some(crlf)) if crlf < lf => Some((crlf, 4)),
+        (Some(lf), _) => Some((lf, 2)),
+        (None, Some(crlf)) => Some((crlf, 4)),
+        (None, None) => None,
     }
-    find(text, b"\r\n\r\n").map(|end| (end, 4))
 }
 
 /// What one SSE frame says.
@@ -1003,7 +1052,12 @@ fn read_stream(
             }
         }
         match stream.read(&mut chunk) {
-            Ok(0) => break,
+            Ok(0) => {
+                if framer.truncated_chunk() {
+                    return Err(broken_chunk());
+                }
+                break;
+            }
             Ok(read) => {
                 read_total += read;
                 if read_total > MAX_REPLY {

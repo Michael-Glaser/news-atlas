@@ -111,9 +111,8 @@ fn rows() -> Vec<Row> {
         row("http://192.0.2.10:8081/status", true, true, Split::Agree),
         row("http://127.0.0.1:8081/", true, true, Split::Agree),
         row("https://example.com/#frag?not-a-query", true, true, Split::Agree),
-        // Out of range for a TCP port, and refused by neither parser: both answer "digits",
-        // and the connect is what fails. Pinned so neither side starts guessing ranges.
-        row("http://example.com:99999/x", true, true, Split::Agree),
+        // Out of range for a TCP port (> u16::MAX): refused by both gates.
+        row("http://example.com:99999/x", false, false, Split::Agree),
         // -- every other scheme: both gates shut --------------------------------------
         row("file:///Users/x/.ssh/id_ed25519", false, false, Split::Agree),
         row("javascript:alert(1)", false, false, Split::Agree),

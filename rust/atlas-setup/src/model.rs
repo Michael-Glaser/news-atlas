@@ -487,6 +487,9 @@ pub fn ensure_with(
     on_bytes: &mut dyn FnMut(u64, u64),
 ) -> Result<Fetched, String> {
     let (target, partial) = paths(plan, root);
+    if refetch && partial.exists() {
+        let _ = fs::remove_file(&partial);
+    }
     if target.is_file() && !refetch {
         let size = fs::metadata(&target).map(|meta| meta.len()).unwrap_or(0);
         // With a size pinned, the size decides. Without one (the built-in pin, which
@@ -714,7 +717,7 @@ fn fetch_progress(
         } else {
             let total = match status {
                 206 => content_range_total(&answer),
-                _ => announced.map(|len| have + len),
+                _ => announced.and_then(|len| have.checked_add(len)),
             };
             match total {
                 Some(total) if total > 0 => total,
@@ -731,7 +734,7 @@ fn fetch_progress(
         if let Some(len) = announced {
             // On a resume the announced length is the *rest* of the file, so it is
             // compared with what is still missing rather than with the whole file.
-            if have + len != expected {
+            if have.checked_add(len) != Some(expected) {
                 return Err(format!(
                     "the server offers {len} bytes{}, the pin says {} - this is not the pinned \
                      file (pass --sha256 with a digest you measured if upstream changed the file)",
@@ -788,11 +791,20 @@ fn fetch_progress(
         if read == 0 {
             break;
         }
+        let next_total = total.saturating_add(read as u64);
+        if next_total > expected_size {
+            drop(file);
+            let _ = fs::remove_file(partial);
+            return Err(format!(
+                "the server sent more than the expected {expected_size} bytes - refusing to write \
+                 past the announced size and deleting the partial file"
+            ));
+        }
         hasher.update(&buffer[..read]);
         // A full disk is not a mystery here: the write is refused with `ENOSPC`, the part
         // stays, and the sentence says how much arrived and what to do next.
         write_chunk(&mut file, &buffer[..read], total, expected_size, partial)?;
-        total += read as u64;
+        total = next_total;
         if total >= announced_step + SAY_EVERY {
             announced_step = total;
             say(&format!(

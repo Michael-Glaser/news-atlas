@@ -82,8 +82,10 @@ pub fn install(handle: &tokio::runtime::Handle) -> Stop {
 impl Stop {
     /// Nothing asked ATLAS to stop: what [`install`] returns before a signal.
     pub fn idle() -> Stop {
-        let (_tx, rx) = tokio::sync::watch::channel(false);
-        Stop { rx }
+        static IDLE_TX: std::sync::OnceLock<tokio::sync::watch::Sender<bool>> =
+            std::sync::OnceLock::new();
+        let tx = IDLE_TX.get_or_init(|| tokio::sync::watch::channel(false).0);
+        Stop { rx: tx.subscribe() }
     }
 
     /// A stop that was already requested (a `SIGTERM` during the boot).

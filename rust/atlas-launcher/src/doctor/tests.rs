@@ -56,6 +56,7 @@ fn the_report_names_every_check_the_brief_asks_for() {
     for name in [
         "toolchain",
         "window",
+        "agent",
         "model file",
         "model server",
         "loopback invariant",
@@ -65,12 +66,7 @@ fn the_report_names_every_check_the_brief_asks_for() {
     ] {
         assert!(report.find(name).is_some(), "no check named {}", name);
     }
-    // Eight, not nine: the "native binaries" check read `atlas_web::native::REQUIRED`
-    // (the listener crate's boot gate), and the "browser" check looked for Chrome. No
-    // shipped binary links either now, and the product has no browser, so both are gone
-    // — and `window` replaced the first, because the window is the one program a start
-    // needs besides the model server.
-    assert_eq!(report.checks.len(), 8);
+    assert_eq!(report.checks.len(), 9);
     for gone in ["native binaries", "browser"] {
         assert!(
             report.find(gone).is_none(),

@@ -299,16 +299,24 @@ pub fn file_name_for(source: &Source) -> String {
     };
     let cleaned: String = raw
         .chars()
-        .filter(|ch| !ch.is_control() && *ch != '/' && *ch != '\\')
+        .filter(|ch| {
+            !ch.is_control()
+                && !matches!(*ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
         .collect();
-    let cleaned = cleaned.trim().trim_start_matches('.').to_string();
+    let cleaned = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).to_string();
     if cleaned.is_empty() {
         return "model.gguf".to_string();
     }
-    if cleaned.to_ascii_lowercase().ends_with(".gguf") {
-        return cleaned;
+    let candidate = if cleaned.to_ascii_lowercase().ends_with(".gguf") {
+        cleaned
+    } else {
+        format!("{cleaned}.gguf")
+    };
+    if atlas_platform::winpath::name_problem(&candidate).is_some() {
+        return format!("model-{candidate}");
     }
-    format!("{cleaned}.gguf")
+    candidate
 }
 
 // ---------------------------------------------------------------------------
@@ -379,7 +387,20 @@ pub fn import_with(
         return Err(line);
     }
 
-    let (bytes, sha256) = model::verify_file(&fetched.path)?;
+    let final_path = if fetched.copied {
+        fetched.path.clone()
+    } else {
+        let dest = models.join(&fetched.name);
+        fs::rename(&fetched.path, &dest).map_err(|error| {
+            let _ = fs::remove_file(&fetched.path);
+            let line = format!("cannot place {} into {}: {}", fetched.name, dest.display(), error.kind());
+            let _ = progress.finish(false, &line);
+            line
+        })?;
+        dest
+    };
+
+    let (bytes, sha256) = model::verify_file(&final_path)?;
     say(&format!(
         "model: {} is in models/ ({} bytes)",
         fetched.name, bytes
@@ -388,14 +409,14 @@ pub fn import_with(
 
     // The settings file, through `atlas-config`: the same validation, clamping and
     // hardening note the command line gets, so there is one answer to "which model".
-    let configured = serve(root, &fetched.path, say)?;
+    let configured = serve(root, &final_path, say)?;
     let _ = progress.finish(
         true,
         &format!("{} is the model ATLAS serves", fetched.name),
     );
 
     Ok(Imported {
-        path: fetched.path,
+        path: final_path,
         bytes,
         sha256,
         copied: fetched.copied,
@@ -467,10 +488,11 @@ fn download(
 ) -> Result<Landed, String> {
     let source = Source::Url(url.to_string());
     let name = file_name_for(&source);
-    // No pin: the reader named an address, so the size the server reports and the digest
-    // measured here are what this file has. That is stated, not hidden.
+    // Download to a staged name first so an existing valid model of the same name
+    // is never overwritten or deleted if the downloaded body fails the GGUF magic check.
+    let staged_name = format!(".{name}.import.tmp");
     let plan = Plan {
-        name: name.clone(),
+        name: staged_name,
         repo: host_of(url),
         url: url.to_string(),
         bytes: 0,

@@ -25,12 +25,20 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-/// The repository root: the nearest ancestor holding `rust/Cargo.toml`.
+/// The repository or installed app root: the nearest ancestor holding `rust/Cargo.toml`
+/// (dev checkout) or `data/` beside `public/`, `models/`, or `bin/` (packaged release).
 pub fn root() -> PathBuf {
+    let looks_like_root = |path: &Path| {
+        path.join("rust").join("Cargo.toml").is_file()
+            || (path.join("data").is_dir()
+                && (path.join("public").is_dir()
+                    || path.join("models").is_dir()
+                    || path.join("bin").is_dir()))
+    };
     if let Ok(exe) = std::env::current_exe() {
         let mut here: Option<&Path> = Some(exe.as_path());
         while let Some(path) = here {
-            if path.join("rust").join("Cargo.toml").is_file() {
+            if looks_like_root(path) {
                 return path.to_path_buf();
             }
             here = path.parent();

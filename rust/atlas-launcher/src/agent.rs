@@ -51,11 +51,24 @@ pub const SERVE: &str = "serve";
 /// `atlas_store::requests`' lease expires.
 pub const STOP_GRACE: Duration = Duration::from_secs(20);
 
-/// The agent binary: this workspace's build first, then `PATH`, like the window's.
+/// The agent binary: workspace `target/release`, `bin/` (packaged release), sibling of
+/// this executable, then `PATH`.
 pub fn binary(paths: &Paths) -> Option<PathBuf> {
     let local = atlas_platform::host::app_binary(crate::window::release_dir(paths), BINARY_NAME);
     if atlas_platform::executable::is_executable(&local) {
         return Some(local);
+    }
+    let bundled = atlas_platform::host::app_binary(paths.root.join("bin"), BINARY_NAME);
+    if atlas_platform::executable::is_executable(&bundled) {
+        return Some(bundled);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = atlas_platform::host::app_binary(dir, BINARY_NAME);
+            if atlas_platform::executable::is_executable(&sibling) {
+                return Some(sibling);
+            }
+        }
     }
     atlas_platform::executable::on_path(BINARY_NAME)
 }

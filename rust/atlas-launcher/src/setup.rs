@@ -174,11 +174,24 @@ pub fn release_dir(paths: &Paths) -> PathBuf {
     paths.root.join("rust").join("target").join("release")
 }
 
-/// The install tool: this workspace's build first, then `PATH`, like the window.
+/// The install tool: workspace `target/release`, `bin/` (packaged release), sibling of
+/// this executable, then `PATH`.
 pub fn binary(paths: &Paths) -> Option<PathBuf> {
     let local = atlas_platform::host::app_binary(release_dir(paths), BINARY_NAME);
     if atlas_platform::executable::is_executable(&local) {
         return Some(local);
+    }
+    let bundled = atlas_platform::host::app_binary(paths.root.join("bin"), BINARY_NAME);
+    if atlas_platform::executable::is_executable(&bundled) {
+        return Some(bundled);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = atlas_platform::host::app_binary(dir, BINARY_NAME);
+            if atlas_platform::executable::is_executable(&sibling) {
+                return Some(sibling);
+            }
+        }
     }
     atlas_platform::executable::on_path(BINARY_NAME)
 }
@@ -371,7 +384,7 @@ fn launch(
         .arg("--root")
         .arg(&paths.root)
         .current_dir(&paths.root)
-        .stdin(Stdio::null())
+        .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
     let mut child = command.spawn().map_err(|error| {

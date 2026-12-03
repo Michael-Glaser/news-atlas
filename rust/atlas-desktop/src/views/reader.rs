@@ -351,9 +351,15 @@ fn meta(story: &Story) -> String {
 /// home directory, a script, or an email address; the caller says one fixed sentence instead.
 fn web_authority(url: &str) -> Option<String> {
     let url = url.trim();
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
+    let lower = url.to_ascii_lowercase();
+    let prefix_len = if lower.starts_with("https://") {
+        8
+    } else if lower.starts_with("http://") {
+        7
+    } else {
+        return None;
+    };
+    let rest = &url[prefix_len..];
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     // Control characters are flattened first, so a stored `\r` cannot repaint the line or hide
     // the half of the authority a reader is being shown.

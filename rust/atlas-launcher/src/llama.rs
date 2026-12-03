@@ -67,7 +67,7 @@
 //!   otherwise redirect the model's output into a file of somebody else's choosing.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use atlas_config::{Config, Paths};
 
@@ -314,17 +314,14 @@ pub fn spawn(invocation: &Invocation, root: &Path, log: &Path) -> Result<Spawned
     let second = sink
         .try_clone()
         .map_err(|error| format!("cannot share {}: {}", log.display(), error))?;
-    let mut command = Command::new(&invocation.program);
+    let mut command =
+        atlas_platform::child::command_with(&invocation.program, &atlas_config::spawn_env(&[]));
     command
         .args(&invocation.args)
         .current_dir(root)
-        .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::from(sink))
         .stderr(Stdio::from(second));
-    for (name, value) in atlas_config::spawn_env(&[]) {
-        command.env(name, value);
-    }
     let child = command
         .spawn()
         .map_err(|error| format!("cannot start {}: {}", invocation.program.display(), error))?;

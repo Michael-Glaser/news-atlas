@@ -123,6 +123,10 @@ impl Layout {
 
 fn is_root(dir: &Path) -> bool {
     dir.join("rust").join("Cargo.toml").is_file()
+        || (dir.join("data").is_dir()
+            && (dir.join("public").is_dir()
+                || dir.join("models").is_dir()
+                || dir.join("bin").is_dir()))
 }
 
 /// One line of a report: a piece, its state, and what to do when it is not there.

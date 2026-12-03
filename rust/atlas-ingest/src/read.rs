@@ -268,19 +268,6 @@ impl crate::Pipeline {
         if looks_like_article(title, &clean) {
             return (final_url, clean, "http", status, String::new(), String::new());
         }
-        // A redirect chain sometimes only resolves in a real engine: try the
-        // landed URL once before paying for a browser start.
-        if final_url != url {
-            let again = self.net.fetch(&final_url, self.config.max_bytes);
-            if again.refused.is_empty() && again.error.is_empty() && again.usable() {
-                if let Ok(extracted) = self.rules.extract_html(&again.body, &final_url, title) {
-                    let second = self.clean_field(&extracted, self.config.max_chars);
-                    if looks_like_article(title, &second) {
-                        return (final_url, second, "http", again.status, String::new(), String::new());
-                    }
-                }
-            }
-        }
         if !allow_browser {
             return (final_url, clean, "http", status, String::new(), refusal);
         }

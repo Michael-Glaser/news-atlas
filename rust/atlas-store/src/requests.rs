@@ -151,7 +151,8 @@ const CLAIM_EXCEPT_SQL: &str = "UPDATE requests SET claimed_at = ?1 \
 const PUSH_SQL: &str =
     "INSERT INTO requests (kind, payload, created_at) VALUES (?1, ?2, ?3) RETURNING id";
 
-const FINISH_SQL: &str = "UPDATE requests SET done_at = ?2, error = ?3 WHERE id = ?1";
+const FINISH_SQL: &str =
+    "UPDATE requests SET done_at = ?2, error = ?3 WHERE id = ?1 AND done_at IS NULL";
 
 const DEPTH_SQL: &str = "SELECT count(*) FROM requests WHERE done_at IS NULL";
 
@@ -192,6 +193,8 @@ impl Requests {
     /// push, and the crate's 5 s busy timeout so two processes take turns.
     fn apply_pragmas(&self) -> Result<()> {
         let conn = self.lock();
+        conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))
+            .map_err(StoreError::from)?;
         let mode: String = conn
             .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
             .map_err(StoreError::from)?;
@@ -202,8 +205,6 @@ impl Requests {
             )));
         }
         conn.execute_batch("PRAGMA synchronous=NORMAL;")
-            .map_err(StoreError::from)?;
-        conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))
             .map_err(StoreError::from)?;
         Ok(())
     }
@@ -260,7 +261,12 @@ impl Requests {
         if shape.is_empty() {
             return Err(StoreError::new("a request needs a payload"));
         }
-        if !(shape.starts_with('{') && shape.ends_with('}')) {
+        if !(shape.starts_with('{') && shape.ends_with('}'))
+            || !matches!(
+                serde_json::from_str::<serde_json::Value>(shape),
+                Ok(serde_json::Value::Object(_))
+            )
+        {
             return Err(StoreError::new(
                 "a request payload is one JSON object, like {\"query\": \"...\"}",
             ));
@@ -563,11 +569,12 @@ mod tests {
             error.message()
         );
         assert_eq!(queue.depth().expect("depth"), 0);
-        // The cap is on the payload, so a payload of exactly the cap still goes in.
-        let body = "a".repeat(MAX_PAYLOAD_BYTES - 2);
-        assert_eq!(body.len() + 2, MAX_PAYLOAD_BYTES);
+        // The cap is on the payload, so a valid JSON payload of exactly the cap still goes in.
+        let body = "a".repeat(MAX_PAYLOAD_BYTES - 8);
+        let payload = format!("{{\"q\":\"{body}\"}}");
+        assert_eq!(payload.len(), MAX_PAYLOAD_BYTES);
         queue
-            .push("research", &format!("{{{body}}}"))
+            .push("research", &payload)
             .expect("the cap itself is allowed");
     }
 

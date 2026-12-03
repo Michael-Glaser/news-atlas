@@ -706,15 +706,10 @@ pub fn parse_json_loose(raw: &str) -> Option<Value> {
         }
         text = text.trim().to_string();
     }
-    let mut starts: Vec<usize> = Vec::new();
-    if let Some(pos) = text.find('{') {
-        starts.push(pos);
-    }
-    if let Some(pos) = text.find('[') {
-        starts.push(pos);
-    }
-    starts.sort_unstable();
-    for start in starts {
+    for (start, ch) in text.char_indices() {
+        if ch != '{' && ch != '[' {
+            continue;
+        }
         let candidate = &text[start..];
         let mut stream = serde_json::Deserializer::from_str(candidate).into_iter::<Value>();
         if let Some(Ok(value)) = stream.next() {

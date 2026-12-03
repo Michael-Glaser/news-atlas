@@ -121,12 +121,12 @@ pub const MAX_QUERY_CHARS: usize = 200;
 /// This is `atlas-guard`'s cleaning with a cap on top, so a page cannot put a
 /// bidi override or a 40 kB "title" in front of the model.
 pub(crate) fn untrusted(text: &str, max_chars: usize) -> String {
-    let clean = atlas_guard::cleantext::inline(text);
+    let clean = atlas_guard::cleantext::plain(text);
     let collapsed = atlas_core::text::collapse_ws(&clean);
     hit::cap(&collapsed, max_chars)
 }
 
 /// A reason, safe to put in a tool result: control characters out, no page text.
 pub(crate) fn scrub(reason: &str) -> String {
-    hit::cap(&atlas_guard::cleantext::inline(reason), 200)
+    hit::cap(&atlas_guard::cleantext::plain(reason), 200)
 }

@@ -398,9 +398,6 @@ mod tests {
         assert!(cargo_present(), "these tests are run by a cargo on this machine");
     }
 
-    /// The last line is the one a person acts on: it names the file to double-click on
-    /// their platform *and* the command a terminal user would type.
-    #[test]
     /// The import hint names the command, names the file it writes, and says the run-time
     /// rule in the same breath as the download it just did.
     #[test]
@@ -420,6 +417,9 @@ mod tests {
         }
     }
 
+    /// The last line is the one a person acts on: it names the file to double-click on
+    /// their platform *and* the command a terminal user would type.
+    #[test]
     fn the_ready_line_names_the_platform_file_and_the_command() {
         let mac = ready_line(false, true);
         assert!(mac.contains("ATLAS.command"), "{mac}");

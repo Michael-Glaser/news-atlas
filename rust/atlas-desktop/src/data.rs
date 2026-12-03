@@ -332,6 +332,7 @@ impl Archive {
         // because a missing archive deserves a sentence, not a SQLite code.
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|error| format!("cannot open {}: {error}", crate::assets::label(&path)))?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         // `PRAGMA query_only` is set, not read: it used to be *queried* and the value
         // thrown away, so the comment above claimed a guard that was never switched
         // on. Reading it back is the check — a connection that would not take the

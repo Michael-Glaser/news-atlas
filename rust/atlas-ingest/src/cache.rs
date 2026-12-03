@@ -209,11 +209,39 @@ impl TextCache {
     }
 
     fn write_file(&mut self, key: &str, text: &str) {
-        if std::fs::create_dir_all(&self.dir).is_err() {
-            self.stats.write_errors += 1;
-            return;
+        if !self.dir.exists() {
+            if let Err(error) = atlas_platform::private::create_dir(&self.dir) {
+                if error.kind() != std::io::ErrorKind::AlreadyExists
+                    && std::fs::create_dir_all(&self.dir).is_err()
+                {
+                    self.stats.write_errors += 1;
+                    return;
+                }
+            }
         }
-        if std::fs::write(self.path_for(key), text.as_bytes()).is_err() {
+        let path = self.path_for(key);
+        let staged = path.with_extension(format!("txt.{}.tmp", std::process::id()));
+        let _ = std::fs::remove_file(&staged);
+        let write_ok = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut opts = atlas_platform::private::create_new_options();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                let nf = atlas_platform::private::no_follow_flag();
+                if nf != 0 {
+                    opts.custom_flags(nf);
+                }
+            }
+            let mut f = opts.open(&staged)?;
+            f.write_all(text.as_bytes())?;
+            f.flush()?;
+            drop(f);
+            std::fs::rename(&staged, &path)?;
+            Ok(())
+        })();
+        if write_ok.is_err() {
+            let _ = std::fs::remove_file(&staged);
             self.stats.write_errors += 1;
             return;
         }

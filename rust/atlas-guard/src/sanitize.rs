@@ -342,10 +342,29 @@ pub fn to_text(html: &str) -> String {
     let src = crate::field::char_prefix(html, crate::field::MAX_FIELD);
     let b = src.as_bytes();
     let mut builder = Builder::new();
-    let mut skip: Option<String> = None;
+    let mut skip: Option<(String, usize)> = None;
     let mut i = 0usize;
     let mut text_start = 0usize;
     while i < b.len() {
+        if let Some((ref tag_name, _)) = skip {
+            if tag_name == "script" || tag_name == "style" {
+                let close_pat = format!("</{}", tag_name);
+                let rest = &src[i..];
+                let lower = rest.to_ascii_lowercase();
+                if let Some(rel) = lower.find(&close_pat) {
+                    let after_name = i + rel + close_pat.len();
+                    if let Some(gt) = src[after_name..].find('>') {
+                        i = after_name + gt + 1;
+                        text_start = i;
+                        skip = None;
+                        continue;
+                    }
+                }
+                i = b.len();
+                text_start = i;
+                break;
+            }
+        }
         if b[i] != b'<' {
             i += 1;
             continue;
@@ -359,17 +378,24 @@ pub fn to_text(html: &str) -> String {
             Some(tag) => {
                 match tag.kind {
                     Kind::Open => {
-                        if skip.is_none() && is_skip(&tag.name) && !tag.self_closing {
-                            skip = Some(tag.name.clone());
-                        } else if skip.is_none() && is_break(&tag.name) {
+                        if let Some((ref open_name, ref mut depth)) = skip {
+                            if open_name == &tag.name && !tag.self_closing {
+                                *depth += 1;
+                            }
+                        } else if is_skip(&tag.name) && !tag.self_closing {
+                            skip = Some((tag.name.clone(), 1));
+                        } else if is_break(&tag.name) {
                             builder.brk();
                         }
                     }
                     Kind::Close => {
                         let mut closed_skip = false;
-                        if let Some(open) = skip.clone() {
-                            if open == tag.name {
-                                skip = None;
+                        if let Some((ref open_name, ref mut depth)) = skip {
+                            if open_name == &tag.name {
+                                *depth -= 1;
+                                if *depth == 0 {
+                                    skip = None;
+                                }
                                 closed_skip = true;
                             }
                         }

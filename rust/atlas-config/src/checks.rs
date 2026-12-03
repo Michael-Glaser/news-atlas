@@ -205,6 +205,12 @@ pub fn model_local_path(value: &str, root: &Path) -> Result<PathBuf, String> {
                 show(&path)
             ))
         }
+        Ok(meta) if !meta.is_file() => {
+            return Err(format!(
+                "the model path is not a regular {MODEL_SUFFIX} file: {}",
+                show(&path)
+            ))
+        }
         Ok(_) => {}
     }
     let real = std::fs::canonicalize(&path).map_err(|error| {

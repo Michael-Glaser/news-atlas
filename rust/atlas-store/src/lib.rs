@@ -238,6 +238,10 @@ impl Store {
     /// `query_only` is deliberately *not* set: the archive is written.
     fn apply_pragmas(&self) -> Result<()> {
         let conn = self.lock();
+        // Set busy_timeout FIRST so `PRAGMA journal_mode=WAL` (which requires a write lock
+        // on the database header) waits instead of failing immediately with SQLITE_BUSY.
+        conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))
+            .map_err(StoreError::from)?;
         // `PRAGMA journal_mode` answers with the mode it ended up in, which is
         // exactly what db.py asks for and what it gets on a file database.
         let mode: String = conn
@@ -260,8 +264,6 @@ impl Store {
         if foreign_keys != 1 {
             return Err(StoreError::new("foreign_keys did not turn on"));
         }
-        conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))
-            .map_err(StoreError::from)?;
         // Above: `db.py`'s four. Below: this port's two, read back so a build of
         // SQLite that ignored them fails here instead of in a report.
         conn.execute_batch("PRAGMA trusted_schema=OFF;")

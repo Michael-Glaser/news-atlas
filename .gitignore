@@ -10,6 +10,7 @@ data/*.db
 data/*.db-wal
 data/*.db-shm
 data/*.lock
+data/*.lock.owner
 data/*.log
 data/cache/
 data/chrome-profile/
@@ -30,7 +31,9 @@ models/*
 # the window's assets generated at build time.
 rust/target/
 bin/
+dist/
 tools/llama.cpp/build/
+tools/llama.cpp/build-win64/
 tools/llama.cpp/*.log
 tools/llama.cpp/models/
 # The wasm frontend is a *build product* (`rust/build-ui.sh` writes it): 11 MB of

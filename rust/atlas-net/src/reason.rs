@@ -177,7 +177,7 @@ fn finish(sentence: String) -> String {
     let mut out = String::with_capacity(sentence.len());
     let mut run = String::new();
     for ch in sentence.chars() {
-        if ch.is_whitespace() || matches!(ch, ')' | ']' | '}' | '"' | '\'' | ',' | ';') {
+        if ch.is_whitespace() || matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | ',' | ';') {
             out.push_str(&origin_only(&run));
             run.clear();
             out.push(ch);
