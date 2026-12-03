@@ -43,7 +43,26 @@ if (-not $SkipBuild) {
         }
     }
 
-    if (-not (Test-Path $LLAMA_EXE) -and -not (Test-Path $BIN_LOCAL)) {
+    # GPU: build the Vulkan backend whenever the Vulkan SDK is present. Vulkan runs on AMD,
+    # NVIDIA and Intel GPUs alike, and llama-server then picks the GPU on its own at start
+    # (all layers offloaded by default) and falls back to the CPU on machines without one.
+    # A CPU-only build lists no devices at all and leaves the GPU idle.
+    $vulkan = [bool]$env:VULKAN_SDK -or [bool](Get-Command glslc -ErrorAction SilentlyContinue)
+    $gpuFlags = @()
+    if ($vulkan) {
+        $gpuFlags = @("-DGGML_VULKAN=ON")
+        Write-Host "[package] Vulkan SDK found - llama-server is built with GPU (Vulkan) support"
+        $cache = Join-Path $LLAMA_BUILD "CMakeCache.txt"
+        if ((Test-Path $cache) -and -not (Select-String -Path $cache -Pattern "GGML_VULKAN:BOOL=ON" -Quiet)) {
+            Write-Host "[package] existing llama.cpp build is CPU-only - rebuilding with Vulkan"
+            Remove-Item -LiteralPath $LLAMA_EXE -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $cache -Force
+        }
+    } else {
+        Write-Warning "[package] no Vulkan SDK (VULKAN_SDK / glslc) - llama-server will be CPU-only. Install https://vulkan.lunarg.com/sdk/home for GPU support."
+    }
+
+    if (-not (Test-Path $LLAMA_EXE) -and -not ((-not $vulkan) -and (Test-Path $BIN_LOCAL))) {
         if (-not (Test-Path (Join-Path $LLAMA_SRC "CMakeLists.txt"))) {
             throw "tools\llama.cpp is missing. Clone https://github.com/ggml-org/llama.cpp.git into tools\llama.cpp first."
         }
@@ -56,6 +75,7 @@ if (-not $SkipBuild) {
             -DLLAMA_BUILD_EXAMPLES=OFF `
             -DLLAMA_BUILD_SERVER=ON `
             -DLLAMA_CURL=OFF `
+            @gpuFlags `
             "-DCMAKE_C_FLAGS=-D_WIN32_WINNT=0x0A00" `
             "-DCMAKE_CXX_FLAGS=-D_WIN32_WINNT=0x0A00" `
             "-DCMAKE_EXE_LINKER_FLAGS=-static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic"
