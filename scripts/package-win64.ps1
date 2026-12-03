@@ -21,6 +21,12 @@ $MANIFEST    = Join-Path $ROOT "rust\Cargo.toml"
 $RELEASE_DIR = Join-Path $ROOT "rust\target\release"
 $LLAMA_SRC   = Join-Path $ROOT "tools\llama.cpp"
 $LLAMA_BUILD = Join-Path $LLAMA_SRC "build-win64"
+# MinGW's ld cannot handle spaces in paths, and the Vulkan shader generator nests its
+# objects deep enough to pass CMake's 250-character object path limit. Build elsewhere
+# when the checkout path is long or has a space.
+if ($LLAMA_BUILD.Contains(" ") -or $LLAMA_BUILD.Length -gt 60) {
+    $LLAMA_BUILD = Join-Path $env:SystemDrive "atlas-llama-build"
+}
 $LLAMA_EXE   = Join-Path $LLAMA_BUILD "bin\llama-server.exe"
 $BIN_LOCAL   = Join-Path $ROOT "bin\llama-server.exe"
 
@@ -65,6 +71,10 @@ if (-not $SkipBuild) {
     if (-not (Test-Path $LLAMA_EXE) -and -not ((-not $vulkan) -and (Test-Path $BIN_LOCAL))) {
         if (-not (Test-Path (Join-Path $LLAMA_SRC "CMakeLists.txt"))) {
             throw "tools\llama.cpp is missing. Clone https://github.com/ggml-org/llama.cpp.git into tools\llama.cpp first."
+        }
+        $gcc = Get-Command gcc -ErrorAction SilentlyContinue
+        if ($gcc -and $gcc.Source.Contains(" ")) {
+            throw "MinGW gcc is at '$($gcc.Source)' - its linker fails on paths with spaces. Put MinGW in a folder without spaces (e.g. C:\mingw64) and first in PATH."
         }
         Write-Host "[package] Building portable Windows x64 llama-server.exe..."
         & cmake -S $LLAMA_SRC -B $LLAMA_BUILD -G Ninja `
