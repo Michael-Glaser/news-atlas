@@ -111,6 +111,18 @@ foreach ($bin in $requiredBins) {
 }
 Copy-Item -LiteralPath $llamaSource -Destination (Join-Path $STAGE_DIR "bin\llama-server.exe")
 
+# atlas-desktop.exe (wry) links WebView2Loader.dll dynamically; without it the window dies at
+# start with 0xC0000135 (STATUS_DLL_NOT_FOUND). webview2-com-sys drops it beside the release
+# binaries; fall back to the crate copy in the cargo registry.
+$wv2 = Join-Path $RELEASE_DIR "WebView2Loader.dll"
+if (-not (Test-Path $wv2)) {
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+    $wv2 = Get-ChildItem -Path (Join-Path $cargoHome "registry\src") -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Directory.Name -eq "x64" } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $wv2) { throw "WebView2Loader.dll (x64) not found - atlas-desktop.exe cannot start without it" }
+Copy-Item -LiteralPath $wv2 -Destination (Join-Path $STAGE_DIR "bin\WebView2Loader.dll")
+
 # Copy any sibling DLLs beside llama-server.exe (if dynamically linked)
 $llamaDir = Split-Path -Parent $llamaSource
 Get-ChildItem -Path $llamaDir -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
