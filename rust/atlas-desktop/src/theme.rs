@@ -409,20 +409,18 @@ pub fn number(text: &str) -> RichText {
 
 /// The name of a group of rows: 13 px, full ink, sentence case as given.
 ///
-/// Added in this pass: no view groups rows yet, so nothing calls it and the build would
-/// say so. It is the interface, not dead weight — the first view that lists rows under a
-/// heading (the overview's cards, the topics page) should call this instead of writing a
-/// capitalised label by hand.
-#[allow(dead_code)]
+/// Used by the views that list rows under a heading — the activity rail
+/// (`activity.rs`), the entity graph's detail column (`views::graph`) — instead of
+/// writing a capitalised label by hand, so a group name is always one role and never a
+/// one-off size.
 pub fn section_label(text: &str) -> RichText {
     role::SECTION_LABEL.text(text)
 }
 
 /// The smallest line on the page: 11 px, dim ink.
 ///
-/// Added in this pass, with [`section_label`]: a source, a time, or a total that
-/// supports a headline, one step below [`dim`].
-#[allow(dead_code)]
+/// Used for a source, a time, or a total that supports a headline (`views::brief`'s
+/// footer, the activity rail's entries, the rail's fold toggles), one step below [`dim`].
 pub fn caption(text: &str) -> RichText {
     role::CAPTION.text(text)
 }
