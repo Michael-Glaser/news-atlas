@@ -774,7 +774,6 @@ fn many_topics(count: i64) -> Vec<Topic> {
 /// 112 px in a 1330 px box at 2400×1400 — because the scroll area shrank to its content
 /// and no height was ever asked of it. The list is the page; it has to take the box.
 #[test]
-#[test]
 fn the_rows_region_fills_the_page_box_at_every_size() {
     for size in [
         Vec2::new(700.0, 520.0),

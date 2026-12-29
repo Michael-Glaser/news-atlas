@@ -128,6 +128,7 @@ pub fn without_log_disable(invocation: &Invocation) -> Invocation {
 mod tests {
     use super::*;
     use crate::llama::invocation;
+    use crate::supervise::ModelProcess;
     use crate::tests::fresh_root;
 
     fn model() -> std::path::PathBuf {
