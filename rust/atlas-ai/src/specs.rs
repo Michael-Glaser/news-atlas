@@ -354,6 +354,100 @@ pub fn tools() -> Vec<ToolSpec> {
             "The tags currently used in the database, most frequent first.",
             obj(vec![("limit", num("maximum number of tags", Some(30), 1, 100))], &[]),
         ),
+        // The ontology: the typed layer above the co-occurrence graph. The model
+        // defines the vocabulary and files statements with evidence; these tools are
+        // the only way a claim enters the archive.
+        ToolSpec::new(
+            "ontology_schema",
+            "The knowledge layer as it stands: how many claims, which types and which predicates \
+             exist, with the shape each predicate declares. Call this before defining or \
+             asserting, so a predicate is reused instead of reinvented.",
+            obj(vec![], &[]),
+        ),
+        ToolSpec::new(
+            "ontology_define_type",
+            "Add a type to the knowledge layer, or sharpen its note. Types come from what the \
+             model reads, not from a built-in list; a parent must already exist.",
+            obj(
+                vec![
+                    ("name", text("the type, e.g. organization")),
+                    ("parent", text("an existing parent type, optional")),
+                    ("note", text("one sentence: what belongs here")),
+                ],
+                &["name"],
+            ),
+        ),
+        ToolSpec::new(
+            "ontology_define_predicate",
+            "Add a predicate to the knowledge layer, or sharpen its note. Choose the inverse and \
+             the subject/object types when they are known; both types must already exist.",
+            obj(
+                vec![
+                    ("name", text("the predicate, e.g. works_for")),
+                    ("inverse", text("the same relation read the other way, optional")),
+                    ("subject_type", text("the type the subject should have, optional")),
+                    ("object_type", text("the type the object should have, optional")),
+                    ("note", text("one sentence: when this predicate fits")),
+                ],
+                &["name"],
+            ),
+        ),
+        ToolSpec::new(
+            "ontology_assert",
+            "File one typed relation with the article that supports it. Use a predicate that \
+             already exists (define it first if none fits), quote the sentence the claim rests on, \
+             and give a confidence between 0.05 and 0.99. The same statement asserted twice stays \
+             one claim with more evidence.",
+            obj(
+                vec![
+                    ("subject", text("the subject entity, as the archive spells it")),
+                    ("predicate", text("an existing predicate")),
+                    ("object", text("the object entity, if the relation points at one")),
+                    ("value", text("a literal object instead: a date, a number, a role")),
+                    ("article_id", num("the article id the claim comes from", None, 1, 100_000_000)),
+                    ("quote", text("the sentence in that article the claim rests on")),
+                    ("confidence", num("confidence in percent, 5 to 99", Some(70), 5, 99)),
+                ],
+                &["subject", "predicate"],
+            ),
+        ),
+        ToolSpec::new(
+            "ontology_query",
+            "Search typed claims by subject, predicate or object; the newest first.",
+            obj(
+                vec![
+                    ("subject", text("subject entity, optional")),
+                    ("predicate", text("predicate, optional")),
+                    ("object", text("object entity, optional")),
+                    ("status", text("proposed, accepted or rejected, optional")),
+                    ("limit", num("maximum number of claims", Some(8), 1, 20)),
+                ],
+                &[],
+            ),
+        ),
+        ToolSpec::new(
+            "ontology_path",
+            "The shortest chain of typed claims between two entities, hop by hop.",
+            obj(
+                vec![
+                    ("from", text("the first entity")),
+                    ("to", text("the second entity")),
+                ],
+                &["from", "to"],
+            ),
+        ),
+        ToolSpec::new(
+            "ontology_review",
+            "Move one claim to accepted or rejected after checking its evidence. Use it when the \
+             article no longer supports the claim or when a second story confirms it.",
+            obj(
+                vec![
+                    ("claim_id", num("the claim id", None, 1, 100_000_000)),
+                    ("status", text("accepted or rejected")),
+                ],
+                &["claim_id", "status"],
+            ),
+        ),
     ]
 }
 
@@ -362,9 +456,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn there_are_twenty_three_tools_and_no_duplicates() {
+    fn there_are_thirty_tools_and_no_duplicates() {
         let tools = tools();
-        assert_eq!(tools.len(), 23);
+        assert_eq!(tools.len(), 30);
         let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
         names.sort_unstable();
         let unique = {

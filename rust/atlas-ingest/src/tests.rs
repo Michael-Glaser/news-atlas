@@ -1442,7 +1442,7 @@ fn find_news_honours_the_window_and_never_returns_a_refused_link() {
 }
 
 // ---------------------------------------------------------------------------
-// the 23 tools: argument validation, and a bad type never reaches the pipeline
+// the 30 tools: argument validation, and a bad type never reaches the pipeline
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1450,7 +1450,7 @@ fn every_tool_refuses_a_bad_argument_type() {
     let h = harness();
     let registry = crate::handlers::registry(h.pipeline.clone());
     let specs = atlas_ai::tool_specs();
-    assert_eq!(specs.len(), 23);
+    assert_eq!(specs.len(), 30);
     let mut checked = 0usize;
     for spec in &specs {
         let properties = spec.properties();
@@ -1505,10 +1505,10 @@ fn a_bad_argument_never_opens_a_socket_or_touches_the_database() {
 }
 
 #[test]
-fn each_of_the_23_specs_has_a_handler() {
+fn each_of_the_30_specs_has_a_handler() {
     let h = harness();
     let registry = crate::handlers::registry(h.pipeline.clone());
-    assert_eq!(registry.names().len(), 23);
+    assert_eq!(registry.names().len(), 30);
     // a schema without a handler still answers honestly instead of silently
     let answer = registry.call("no_such_tool", &Map::new());
     assert!(answer.unwrap_err().contains("unknown tool"));

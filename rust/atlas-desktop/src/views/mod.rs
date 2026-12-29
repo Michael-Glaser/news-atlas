@@ -7,6 +7,7 @@ pub mod graph;
 pub mod license;
 pub mod map;
 pub mod monitors;
+pub mod ontology;
 pub mod overview;
 pub mod reader;
 pub mod settings;

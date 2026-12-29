@@ -99,6 +99,23 @@ pub fn registry_named(
             "save_article" => register(&mut registry, spec, pipeline.clone(), t_save_article),
             "tag_article" => register(&mut registry, spec, pipeline.clone(), t_tag_article),
             "list_tags" => register(&mut registry, spec, pipeline.clone(), t_list_tags),
+            "ontology_schema" => {
+                register(&mut registry, spec, pipeline.clone(), t_ontology_schema)
+            }
+            "ontology_define_type" => {
+                register(&mut registry, spec, pipeline.clone(), t_ontology_define_type)
+            }
+            "ontology_define_predicate" => {
+                register(&mut registry, spec, pipeline.clone(), t_ontology_define_predicate)
+            }
+            "ontology_assert" => {
+                register(&mut registry, spec, pipeline.clone(), t_ontology_assert)
+            }
+            "ontology_query" => register(&mut registry, spec, pipeline.clone(), t_ontology_query),
+            "ontology_path" => register(&mut registry, spec, pipeline.clone(), t_ontology_path),
+            "ontology_review" => {
+                register(&mut registry, spec, pipeline.clone(), t_ontology_review)
+            }
             // A spec without a handler still lets the model ask; the answer is the
             // honest `unknown tool: …` the loop feeds back. This is not silence.
             _ => {
@@ -1109,6 +1126,248 @@ fn t_list_tags(pipeline: &Pipeline, args: &Map<String, Value>) -> Result<Value, 
     let mut tags = atlas_store::rows_to_json(&rows);
     page_fields_in_list(&mut tags, &[("tag", 40)]);
     Ok(json!({ "tags": tags }))
+}
+
+// ---------------------------------------------------------------------------
+// the ontology
+// ---------------------------------------------------------------------------
+
+/// One ontology read inside the store's connection.
+fn ontology_read<T>(
+    pipeline: &Pipeline,
+    body: impl FnOnce(&rusqlite::Connection) -> atlas_ontology::Result<T>,
+) -> Result<T, String> {
+    pipeline
+        .store()
+        .in_transaction(|conn| {
+            body(conn).map_err(|error| atlas_store::StoreError::new(error.to_string()))
+        })
+        .map_err(|error| format!("the knowledge layer could not be read: {}", error.message()))
+}
+
+/// One ontology write inside the store's transaction: a claim and its evidence
+/// commit together, and a refused claim commits nothing.
+fn ontology_write<T>(
+    pipeline: &Pipeline,
+    body: impl FnOnce(&rusqlite::Connection) -> atlas_ontology::Result<T>,
+) -> Result<T, String> {
+    pipeline
+        .store()
+        .in_transaction(|conn| {
+            body(conn).map_err(|error| atlas_store::StoreError::new(error.to_string()))
+        })
+        .map_err(|error| format!("the knowledge layer refused the write: {}", error.message()))
+}
+
+fn optional(args: &Args<'_>, key: &str, cap: usize) -> Result<Option<String>, String> {
+    let value = args.text(key, cap)?;
+    Ok(if value.is_empty() { None } else { Some(value) })
+}
+
+fn t_ontology_schema(pipeline: &Pipeline, _args: &Map<String, Value>) -> Result<Value, String> {
+    let (stats, types, predicates) = ontology_read(pipeline, |conn| {
+        Ok((
+            atlas_ontology::read::stats(conn)?,
+            atlas_ontology::read::types(conn)?,
+            atlas_ontology::read::predicates(conn)?,
+        ))
+    })?;
+    let types: Vec<Value> = types
+        .iter()
+        .map(|entry| {
+            json!({
+                "name": entry.name, "parent": entry.parent, "note": entry.note,
+                "entities": entry.entities, "claims": entry.claims, "origin": entry.origin,
+            })
+        })
+        .collect();
+    let predicates: Vec<Value> = predicates
+        .iter()
+        .map(|entry| {
+            json!({
+                "name": entry.name, "inverse": entry.inverse,
+                "subject_type": entry.subject_type, "object_type": entry.object_type,
+                "note": entry.note, "claims": entry.claims, "origin": entry.origin,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "ok": true,
+        "claims": stats.claims,
+        "proposed": stats.proposed,
+        "accepted": stats.accepted,
+        "evidence": stats.evidence,
+        "entities": stats.entities,
+        "types": types,
+        "predicates": predicates,
+    }))
+}
+
+fn t_ontology_define_type(
+    pipeline: &Pipeline,
+    args: &Map<String, Value>,
+) -> Result<Value, String> {
+    let args = Args::new(args);
+    let name = args.required_text("name", 48)?;
+    let parent = optional(&args, "parent", 48)?;
+    let note = args.text("note", 240)?;
+    let entry = ontology_write(pipeline, |conn| {
+        atlas_ontology::write::define_type(conn, &name, parent.as_deref(), &note, "model")
+    })?;
+    Ok(json!({
+        "ok": true,
+        "type": entry.name,
+        "parent": entry.parent,
+        "entities": entry.entities,
+        "note": entry.note,
+    }))
+}
+
+fn t_ontology_define_predicate(
+    pipeline: &Pipeline,
+    args: &Map<String, Value>,
+) -> Result<Value, String> {
+    let args = Args::new(args);
+    let name = args.required_text("name", 48)?;
+    let inverse = optional(&args, "inverse", 48)?;
+    let subject_type = optional(&args, "subject_type", 48)?;
+    let object_type = optional(&args, "object_type", 48)?;
+    let note = args.text("note", 240)?;
+    let entry = ontology_write(pipeline, |conn| {
+        atlas_ontology::write::define_predicate(
+            conn,
+            &name,
+            inverse.as_deref(),
+            subject_type.as_deref(),
+            object_type.as_deref(),
+            &note,
+            "model",
+        )
+    })?;
+    Ok(json!({
+        "ok": true,
+        "predicate": entry.name,
+        "inverse": entry.inverse,
+        "subject_type": entry.subject_type,
+        "object_type": entry.object_type,
+        "claims": entry.claims,
+    }))
+}
+
+fn t_ontology_assert(pipeline: &Pipeline, args: &Map<String, Value>) -> Result<Value, String> {
+    let args = Args::new(args);
+    let subject = args.required_text("subject", 120)?;
+    let predicate = args.required_text("predicate", 48)?;
+    let object = args.text("object", 120)?;
+    let value = args.text("value", 200)?;
+    if object.is_empty() == value.is_empty() {
+        return Err(
+            "ontology_assert needs exactly one of `object` (an entity) or `value` (a literal);              nothing was filed."
+                .to_string(),
+        );
+    }
+    let confidence = args.int("confidence", Some(70), 5, 99)? as f64 / 100.0;
+    let article = {
+        let id = args.int("article_id", Some(0), 0, 100_000_000)?;
+        if id > 0 {
+            Some(id)
+        } else {
+            None
+        }
+    };
+    let quote = args.text("quote", 400)?;
+    let asserted = ontology_write(pipeline, |conn| {
+        let target = if object.is_empty() {
+            atlas_ontology::write::Target::Text(&value)
+        } else {
+            atlas_ontology::write::Target::Entity(&object)
+        };
+        atlas_ontology::write::assert(
+            conn,
+            &subject,
+            &predicate,
+            target,
+            confidence,
+            article,
+            &quote,
+            "model",
+        )
+    })?;
+    Ok(json!({
+        "ok": true,
+        "claim_id": asserted.claim_id,
+        "created": asserted.created,
+        "notes": asserted.notes,
+    }))
+}
+
+fn t_ontology_query(pipeline: &Pipeline, args: &Map<String, Value>) -> Result<Value, String> {
+    let args = Args::new(args);
+    let filter = atlas_ontology::Filter {
+        subject: optional(&args, "subject", 120)?,
+        predicate: optional(&args, "predicate", 48)?,
+        object: optional(&args, "object", 120)?,
+        status: optional(&args, "status", 16)?,
+        limit: args.int("limit", Some(8), 1, 20)? as usize,
+        ..Default::default()
+    };
+    let claims = ontology_read(pipeline, |conn| atlas_ontology::read::claims(conn, &filter))?;
+    let claims: Vec<Value> = claims
+        .iter()
+        .map(|claim| {
+            json!({
+                "id": claim.id,
+                "subject": claim.subject.name,
+                "subject_type": claim.subject.kind,
+                "predicate": claim.predicate,
+                "object": claim.object.as_ref().map(|entity| entity.name.clone()),
+                "value": claim.object_text,
+                "confidence": claim.confidence,
+                "status": claim.status,
+                "evidence": claim.evidence,
+                "last_seen": claim.last_seen,
+            })
+        })
+        .collect();
+    Ok(json!({ "ok": true, "claims": claims }))
+}
+
+fn t_ontology_path(pipeline: &Pipeline, args: &Map<String, Value>) -> Result<Value, String> {
+    let args = Args::new(args);
+    let from = args.required_text("from", 120)?;
+    let to = args.required_text("to", 120)?;
+    let found = ontology_read(pipeline, |conn| atlas_ontology::read::path(conn, &from, &to, 3))?;
+    let Some(path) = found else {
+        return Ok(json!({
+            "ok": true,
+            "found": false,
+            "note": "no chain of claims connects these entities within three hops",
+        }));
+    };
+    let hops: Vec<Value> = path
+        .hops
+        .iter()
+        .map(|hop| {
+            json!({
+                "claim_id": hop.claim_id,
+                "from": hop.from.name,
+                "predicate": hop.predicate,
+                "to": hop.to.name,
+                "confidence": hop.confidence,
+            })
+        })
+        .collect();
+    Ok(json!({ "ok": true, "found": true, "nodes": path.nodes.len(), "hops": hops }))
+}
+
+fn t_ontology_review(pipeline: &Pipeline, args: &Map<String, Value>) -> Result<Value, String> {
+    let args = Args::new(args);
+    let claim = args.int("claim_id", None, 1, 100_000_000)?;
+    let status = args.required_text("status", 16)?;
+    ontology_write(pipeline, |conn| {
+        atlas_ontology::write::review(conn, claim, &status)
+    })?;
+    Ok(json!({ "ok": true, "claim_id": claim, "status": status }))
 }
 
 /// The `MATCH` string for a tool's query, or the sentence that says why there is

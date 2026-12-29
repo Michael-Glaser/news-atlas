@@ -1,0 +1,23 @@
+[package]
+name = "atlas-ontology"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+repository.workspace = true
+description = "ATLAS native helper: typed types, predicates and evidence-backed claims (the AI's growing knowledge layer)"
+
+[lib]
+name = "atlas_ontology"
+path = "src/lib.rs"
+
+[dependencies]
+# The only dependency, and deliberately so: this crate is linked by the window,
+# which opens the archive read-only, and by the agent, which writes it through
+# `atlas-store`'s transaction. Both sides speak the same statements; neither side
+# needs the store's write path to read a fact.
+rusqlite = { workspace = true }
+
+[dev-dependencies]
+# Tests build the real archive shape (`Store::init`) instead of a second DDL
+# copied here that could disagree with the one the app actually ships.
+atlas-store = { path = "../atlas-store" }

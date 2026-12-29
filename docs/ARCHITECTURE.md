@@ -44,8 +44,8 @@ move first.
 | `logo` | the mark, drawn with the painter and rasterised for the dock |
 | `link` | the one place a stored address may become an action |
 | `http` | the one socket: a streamed POST to the local model on a `127.0.0.1` literal |
-| `tools` | the archive as seven read-only tools the model may call, plus the prompt that teaches the workflow |
-| `agent` | the loop: offer the tools, run the calls, ask again, stop at six steps |
+| `tools` | the archive as read-only tools the model may call, the ontology's own reads and the one that queues a deeper pass, plus the prompt that teaches the workflow |
+| `agent` | the loop: offer the tools, run the calls, ask again, stop at six steps; fold the oldest turns into a model-written summary when the request would no longer fit the window |
 | `requests` | the window's one writable file: an intent row in `data/requests.db` |
 | `webview` | the system web engine as a child view: `engine()`, `allowed()`, `open()` — WKWebView/WebView2 on macOS/Windows, absent on Linux |
 | `setup` | reads `data/setup.json` — the installer's progress report — and answers only "running, done, failed, or I do not know"; it never guesses a percentage |
@@ -115,15 +115,17 @@ What it deliberately does not do, and the code says why:
 - **It takes no lock and writes no log.** `data/atlas.lock` belongs to collection, and the
   window has no log file of its own: what it has to say, it says in its status row.
 - **It does not draw every view the archive supports.** The rail has a page each for the
-  overview (map and stories), the articles, the graph, the topics, the monitors and the chat;
-  threads and the timeline are in the archive and in the JSON API but not on the rail yet.
+  overview (map and stories), the articles, the graph, the ontology, the topics, the monitors and
+  the chat; threads and the timeline are in the archive and in the JSON API but not on the rail
+  yet.
 
-**One question is a loop.** `src/agent.rs` offers the seven archive tools to the model, runs
-what it asks for against the archive (read-only, `MAX_ROWS = 12`, `MAX_FIELD = 400`,
-`MAX_ANSWER = 6 000` characters, `src/tools.rs`), and asks again with the results until the model
-answers or `tools::MAX_STEPS = 6` steps are used. Everything the model says that is not the
-answer — the thinking, the tool it is running — is drawn as working, never as the reply: the
-window's `http::Reply` keeps `thinking` and `content` in separate fields, and
+**One question is a loop.** `src/agent.rs` offers the archive's seven read-only tools and the
+ontology's five to the model, runs what it asks for against the archive (read-only,
+`MAX_ROWS = 12`, `MAX_FIELD = 400`, `MAX_ANSWER = 6 000` characters, `src/tools.rs`), and asks
+again with the results until the model answers or `tools::MAX_STEPS = 6` steps are used.
+Everything the model says that is not the answer — the thinking, the tool it is running — is
+drawn as working, never as the reply: the window's `http::Reply` keeps `thinking` and `content`
+in separate fields, and
 `atlas-ai/src/chat.rs:241` says plainly that the thinking "is **not** the answer and is never
 substituted for one". A run that ends on its step budget still gets an answer, because the loop
 reads the tag form a model writes when it has no tool turn left —
@@ -135,6 +137,25 @@ and its one writable file (`src/requests.rs`) opens `data/requests.db` with its 
 schema, not the store's — `tests/no_spawn_no_socket.rs` checks the copy against the shape the module writes, and the store's own test owns the other half. It also means a column
 renamed in `atlas-store` has to be renamed here. The window's crate is the place to look when the
 two disagree.
+
+### Compaction: folding a chat that no longer fits
+
+The chat loop's bound is the model's own window now, not a fixed turn cap. Before every request
+`agent::run_with_context` (`src/agent.rs:121`) counts the whole thing — system prompt, tool
+schemas, messages — at four bytes per token (`estimate`, `:242`), and once that reaches 70 % of
+the window (`COMPACT_AT`, `:44`) it folds before asking: the model is asked, with no tools and
+thinking off, for a handover of the older turns, capped at 1 500 characters (`SUMMARY_MAX`,
+`:56`). The newest four messages stay word for word (`KEEP_MESSAGES`, `:52`), and a cut that would
+land on a `tool` message moves back to the assistant call that asked for it (`cut_index`, `:381`),
+because that pairing is what the API accepts. The summary is put in front of the next request as
+memory, not as instructions. `Event::Compacting`/`Compacted` tell the page what happened
+(`src/views/chat.rs`), `ChatState` keeps the summary beside the transcript and inserts it after
+the page's own twelve-line trim, and a summarizer that does not answer costs the summary rather
+than the turn: the oldest turns are dropped and the page says that instead. The window comes from
+`meta.model_context` (mirrored there by the agent when Settings saves it), read by the shell on a
+reload (`src/app.rs:731`) and handed down through `set_context`; an archive that says nothing is
+32 768 (`DEFAULT_CONTEXT`). No timer and no background job: the fold happens inside a turn,
+before a request.
 
 ## 1. The shape of the app
 
@@ -178,9 +199,9 @@ script cannot drift away from the binary.
 Useful consequence: the collection process is `atlas`, the product's face is `atlas-desktop`,
 and the two share nothing but the database file and the request queue. The listener
 (`atlas-web`), the wasm frontend (`atlas-ui`), the browser library (`atlas-browser`) and the
-harness (`atlas-e2e`) are not in the tree any more: `ls rust` lists twenty-one crates, and
+harness (`atlas-e2e`) are not in the tree any more: `ls rust` lists twenty-two crates, and
 `cargo metadata --offline --locked --no-deps | grep -o '"name":"atlas-[a-z-]*"' | sort -u`
-prints twenty-one names, none of them a listener.
+prints twenty-two names, none of them a listener.
 
 ## 2. The collection entry point: `atlas start`
 
@@ -241,7 +262,7 @@ cannot be verified on this machine.
 
 There is no HTTP surface, no static file tree and no app log any more: `atlas-web`, `atlas-ui`
 and `atlas-browser` were removed from the workspace and `public/ui/` with them. Measured:
-`ls rust` lists twenty-one crates, `ls public` prints `vendor`, and
+`ls rust` lists twenty-two crates, `ls public` prints `vendor`, and
 `grep -rn atlas-web rust/*/Cargo.toml` answers two comments (in `atlas-bench` and
 `atlas-launcher`, both saying the crate is not a dependency) and no dependency line.
 
@@ -250,7 +271,7 @@ What replaced it, one row each:
 - **the window is the reader** — it paints the archive from a read-only SQLite connection and
   opens a story's page in the system web view rather than serving a page of its own
   (`docs/NO-PORTS.md` §1–§2 is the measurement);
-- **a request is a row** — the window writes one of six kinds into `data/requests.db` and the
+- **a request is a row** — the window writes one of seven kinds into `data/requests.db` and the
   agent (`atlas-monitor serve`, a child of `atlas start`) claims it, instead of a JSON route
   being called (see §5);
 - **the map is vector** — the outlines in `public/vendor/ne_50m_countries.geojson` are parsed
@@ -280,17 +301,18 @@ The workspace is `rust/Cargo.toml`; each row's sentence is that crate's own `//!
 | `atlas-net` | the one place a request leaves this machine: gate the URL, follow redirects through the gate, byte cap, decode |
 | `atlas-search` | a search client of its own (one endpoint, cards parsed structurally, no publisher or host list) that **no other crate links**: the tool the model calls is `atlas-ingest/src/search.rs`, a second implementation of the same job inside the crate that already has the fetcher and the gate. This crate is still a workspace member with a binary, and its `rules::Engines` still spawns `atlas-text` and `atlas-dates` — a transport the running app does not use |
 | `atlas-ai` | the local model: loopback HTTP/1.1 client, SSE, tool-call protocol, the agent loop, context budget, prompts, tool schemas, health |
-| `atlas-ingest` | the read/classify/store pipeline: the 23 tool handlers, the page cache, the quality predicate, save gates, enrichment |
+| `atlas-ingest` | the read/classify/store pipeline: the 30 tool handlers, the page cache, the quality predicate, save gates, enrichment |
+| `atlas-ontology` | the typed knowledge layer: `read.rs` (every `SELECT`, over a `&Connection`), `write.rs` (`seed`, `define_type`, `define_predicate`, `assert`, `review`), `names.rs` (the ASCII key shape), `model.rs` (the structs). The window reads it; the agent writes it through `atlas-store`'s transaction |
 | `atlas-monitor` | monitors (a saved query, one check at a time, the model's verdict per candidate, alerts, the check log) **and the always-on agent**: `atlas-monitor serve` claims rows from `data/requests.db` and runs them through the same pipeline; `atlas start` spawns it (`rust/atlas-launcher/src/agent.rs`) and stops it before the model |
 | `atlas-migrate` | carrying an existing archive over (`verify`, `normalize`, `carry`) and proving it was carried |
 | `atlas-bench` | the measurement harness behind `docs/PERFORMANCE.md`: seeded archive, the paths a user hits, timed in release |
-| `atlas-desktop` | **the product's face**: an `egui`/`eframe` window that draws the archive from a read-only `rusqlite` connection, chats with seven read-only archive tools, writes exactly one file (`data/requests.db`, an intent row) and opens no listener and no child (see the section at the top) |
+| `atlas-desktop` | **the product's face**: an `egui`/`eframe` window that draws the archive from a read-only `rusqlite` connection, chats with read-only archive tools and the ontology's, writes exactly one file (`data/requests.db`, an intent row) and opens no listener and no child (see the section at the top) |
 | `atlas-launcher` | `atlas`: the boot sequence, lock, model resolution, the model server's flags, supervision of up to four programs (the provisioning child when a piece is missing, then `llama-server`, `atlas-monitor serve`, the window), the stop order `[Window, Agent, Model]`, `--dry-run`'s plan, `doctor` |
 | `atlas-setup` | **install side, not the app**: `check` (the ten rows a fresh machine is measured against — the window binary, the page view, the archive, the map outlines, the settings, the model file, which model is served, the `llama.cpp` binary, the model server's port and the start command; `rust/atlas-setup/src/check.rs:44-58`), `model` (fetch the pinned GGUF, verify size and sha256, install), `llama` (build `bin/llama-server` from the vendored tree through CMake), `all` (model, then llama, then check). No `ui` subcommand: the wasm bundle went with the frontend. No crate links it; `atlas start` runs it once, as a child, only when the model file or `bin/llama-server` is missing, and never on a provisioned machine; every action of its own needs `--yes` after printing the URL or the argv |
 
 Four crates that used to be in this table are gone: `atlas-web` (the listener), `atlas-ui`
 (the wasm frontend), `atlas-browser` (the DevTools client) and `atlas-e2e` (the harness that
-drove the first of them). `ls rust` is the measurement: twenty-one directories, none of those
+drove the first of them). `ls rust` is the measurement: twenty-two directories, none of those
 four. What they documented is now §3, §6 and §8 of this file.
 
 `atlas-setup` is the exception in that table: it is a member so `cargo build --release`
@@ -321,10 +343,11 @@ workspace member's own, not a process this app starts.)
 
 ## 5. The request path
 
-A request is a row now. The window writes one of six kinds into `data/requests.db` —
-`research`, `monitor_run`, `topic_add`, `enrich`, `settings_set`, `brief`
-(`rust/atlas-desktop/src/requests.rs:61-68`; the store's `KINDS` is the same closed set and a
-test fails if the two drift, `:732`) — and the agent claims one row at a time with one
+A request is a row now. The window writes one of seven kinds into `data/requests.db` —
+`research`, `monitor_run`, `topic_add`, `enrich`, `settings_set`, `brief`, `ontology`
+(`rust/atlas-desktop/src/requests.rs:62-70`; the store's `KINDS` is the same closed set, and the
+window's test reads the store's list and fails if the two drift,
+`rust/atlas-desktop/src/requests.rs:739`) — and the agent claims one row at a time with one
 `UPDATE … RETURNING` statement (`atlas-store`'s `requests` module), runs it through
 `atlas-ingest`, and prints one JSON line per action on stdout.
 
@@ -332,10 +355,39 @@ There is no router, no gate, no rate limiter and no static handler, because ther
 the file is the only input. Each kind's payload is validated against a closed schema before a
 model call is paid for — `brief` names its six scopes and its byte caps in
 `rust/atlas-monitor/src/brief.rs:28-58`, and `atlas-desktop` refuses to build a payload it knows
-is wrong (`requests.rs`, `MAX_PAYLOAD`).
+is wrong (`requests.rs`, `MAX_PAYLOAD`). The `ontology` payload is looser: `task` is matched
+against three words and `subject`/`why` are cut to their caps
+(`rust/atlas-ingest/src/knowledge.rs`), because what a knowledge pass should assert is the
+model's decision, not a schema's (`docs/API.md`).
 
 The window never writes the archive. Its connection is `SQLITE_OPEN_READ_ONLY` with
 `query_only` on (`src/data.rs`), and the queue is the one file it opens for writing.
+
+### The ontology: where a claim comes from
+
+Above `edges` — co-occurrence, "these two names were in one story" — sits a typed layer of four
+tables (`docs/DATA-MODEL.md` §13) and one crate every reader of them shares:
+`rust/atlas-ontology`. Its `read.rs` takes a `&Connection` rather than a `Store`, so the window's
+read-only handle and the agent's write transaction run the same `SELECT`s; `write.rs` is `seed`,
+`define_type`, `define_predicate`, `assert` and `review`, and nothing in it calls a model or
+decides what is true.
+
+**The window reads.** `Archive::knowledge` (`rust/atlas-desktop/src/data.rs:1311`) reads the
+counts, the type and predicate registries, and the newest 160 claims in one pass, and
+`claim_evidence` (`:1343`) reads one claim's articles and quotes on the click that opens it. The
+page is `views/ontology.rs`; it filters in memory and writes nothing. Its buttons queue an
+`ontology` request instead, with the page's own sentence in `why`.
+
+**The agent writes.** The research agent has seven ontology tools beside the archive's
+(`atlas-ai/src/specs.rs:357-449`, handlers in `atlas-ingest/src/handlers.rs`, the workflow taught
+in `atlas-ai/src/prompts.rs`), and every write runs inside `Store::in_transaction`, so a claim
+and its evidence commit together and a refused claim commits nothing. The `ontology` request is
+what a page's click becomes: `serve.rs` turns the row into `Pipeline::knowledge`
+(`rust/atlas-ingest/src/knowledge.rs`), which seeds the vocabulary from the archive's own entity
+types and then runs one bounded model turn — `KNOWLEDGE_STEPS = 10`, the seven ontology tools plus
+`search_news`, `get_article`, `entity_profile`, `graph_neighbors` and `stats`. There is no fixed
+pipeline and no polling: which stories to read, which predicate fits and what to assert are the
+model's decisions, and the pass reports the tools it called and the claims the archive gained.
 
 
 ## 6. The retired frontend: deleted, not kept
@@ -648,7 +700,7 @@ the product and the agent was added.
 - What the reader may load, and the window's engine: `rust/atlas-desktop/src/webview.rs`.
 - How a briefing is written and read: `rust/atlas-ingest/src/brief.rs`, `rust/atlas-ai/src/brief.rs`, `rust/atlas-store/src/briefings.rs`.
 - Where the window looks for the archive and the outlines: `rust/atlas-desktop/src/assets.rs`.
-- What a request may say: the six kinds in `rust/atlas-desktop/src/requests.rs:61-68` and the
+- What a request may say: the seven kinds in `rust/atlas-desktop/src/requests.rs:62-70` and the
   per-kind payload checks beside them (`views/brief.rs` for `brief`).
 - Which tools the model has and their argument bounds: `rust/atlas-ai/src/specs.rs` (the
   window's own read-only tools are `rust/atlas-desktop/src/tools.rs`).

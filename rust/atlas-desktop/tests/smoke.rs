@@ -892,6 +892,7 @@ fn the_real_window_draws_its_rail_status_row_and_every_page() {
             // which hands `views::reader::show` the first story and reads its words back.
             Page::Reader => &["No page is open."],
             Page::Graph => &["8 entities and 7 relations in the window"],
+            Page::Ontology => &["The vocabulary this archive thinks in"],
             Page::Topics => &["Harbour labour"],
             Page::Monitors => &["Chip export rules"],
             Page::Chat => &["Nothing asked yet"],

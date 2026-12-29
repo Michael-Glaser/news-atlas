@@ -1278,5 +1278,97 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 // keep right. The include site that goes through `tests/support/data.rs` resolves here to
 // the deliberately empty `tests/support/tests.rs` instead, because those two tests stub
 // no `crate::assets` and these tests would not compile there.
+// ---------------------------------------------------------------------------
+// the ontology
+// ---------------------------------------------------------------------------
+
+/// Everything the Ontology page draws: the vocabulary, the newest claims and the
+/// counts, read in one pass.
+///
+/// `note` is not a failure: it is the sentence a window shows when the archive has
+/// never been opened by the agent, so the ontology tables do not exist yet. The
+/// tables are the store's (`atlas-store`'s schema), and the window cannot create
+/// them — it only opens the file read-only. Treating that state as an error would
+/// paint "the knowledge read failed" over an archive that is simply new.
+#[derive(Default)]
+pub struct Knowledge {
+    pub stats: atlas_ontology::Stats,
+    pub types: Vec<atlas_ontology::TypeDef>,
+    pub predicates: Vec<atlas_ontology::PredicateDef>,
+    pub claims: Vec<atlas_ontology::Claim>,
+    pub note: String,
+}
+
+impl Archive {
+    /// The vocabulary and the newest claims, in one read.
+    ///
+    /// 160 claims is the page's working set: the reader filters and scrolls them in
+    /// memory, and the query is a covering index scan on `last_seen`. A claim's
+    /// evidence is read when the reader opens it, not for every row.
+    pub fn knowledge(&self) -> Knowledge {
+        let stats = match atlas_ontology::read::stats(&self.conn) {
+            Ok(stats) => stats,
+            Err(error) => return self.knowledge_note(error),
+        };
+        let types = match atlas_ontology::read::types(&self.conn) {
+            Ok(types) => types,
+            Err(error) => return self.knowledge_note(error),
+        };
+        let predicates = match atlas_ontology::read::predicates(&self.conn) {
+            Ok(predicates) => predicates,
+            Err(error) => return self.knowledge_note(error),
+        };
+        let filter = atlas_ontology::Filter {
+            limit: 160,
+            ..Default::default()
+        };
+        let claims = match atlas_ontology::read::claims(&self.conn, &filter) {
+            Ok(claims) => claims,
+            Err(error) => return self.knowledge_note(error),
+        };
+        Knowledge {
+            stats,
+            types,
+            predicates,
+            claims,
+            note: String::new(),
+        }
+    }
+
+    /// The articles filed as evidence for one claim. Called on the click that
+    /// selects the claim, never from a frame.
+    pub fn claim_evidence(&self, claim_id: i64) -> Vec<atlas_ontology::Evidence> {
+        match atlas_ontology::read::evidence(&self.conn, claim_id) {
+            Ok(evidence) => evidence,
+            Err(error) => {
+                self.read_error.replace(Some(ReadError {
+                    read: "claim_evidence",
+                    message: error.to_string(),
+                }));
+                Vec::new()
+            }
+        }
+    }
+
+    /// The empty knowledge a missing table stands for, with the one sentence that
+    /// explains the difference between "no facts yet" and "the tables are not here".
+    fn knowledge_note(&self, error: atlas_ontology::Error) -> Knowledge {
+        let sentence = error.to_string();
+        if sentence.contains("no such table: onto_") {
+            return Knowledge {
+                note: "The ontology starts with the agent's next pass: open ATLAS once and let \
+                       it read a story, or press \"Let the agent look\" on this page."
+                    .to_string(),
+                ..Knowledge::default()
+            };
+        }
+        self.read_error.replace(Some(ReadError {
+            read: "knowledge",
+            message: sentence,
+        }));
+        Knowledge::default()
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -33,6 +33,8 @@ pub struct ResearchOutcome {
     /// Model turns taken, and how many tool calls they made.
     pub steps: usize,
     pub tool_calls: usize,
+    /// Claims the knowledge layer gained (a knowledge pass only; 0 otherwise).
+    pub claims: usize,
     /// The tools the model called, in the order it called them, as the pipeline names
     /// them (`web_search`, `fetch_page`, `save_article`, …).
     ///
@@ -66,6 +68,7 @@ impl ResearchOutcome {
             "stored": self.stored.len(),
             "steps": self.steps,
             "tool_calls": self.tool_calls,
+            "claims": self.claims,
         })
     }
 }
@@ -74,6 +77,13 @@ impl ResearchOutcome {
 pub trait Research: Send + Sync {
     /// One pass. Never panics, never returns a half-written result.
     fn research(&self, query: &str, max_steps: usize) -> ResearchOutcome;
+
+    /// One knowledge pass: the model reads and files typed claims. A build without a
+    /// knowledge layer refuses instead of pretending a pass happened.
+    fn knowledge(&self, task: &str, subject: &str, claim: i64, why: &str) -> ResearchOutcome {
+        let _ = (task, subject, claim, why);
+        ResearchOutcome::refused("this build has no knowledge layer")
+    }
 }
 
 /// The real thing: `atlas-ingest`'s `research`, which is the agent loop with the
@@ -98,6 +108,53 @@ impl Research for IngestResearch {
     fn research(&self, query: &str, max_steps: usize) -> ResearchOutcome {
         let answer = self.pipeline.research(query, Some(max_steps));
         outcome_from_answer(&answer)
+    }
+
+    fn knowledge(&self, task: &str, subject: &str, claim: i64, why: &str) -> ResearchOutcome {
+        let answer = self.pipeline.knowledge(task, subject, claim, why);
+        outcome_from_knowledge(&answer)
+    }
+}
+
+/// Read the shape `Pipeline::knowledge` returns.
+///
+/// The knowledge pass reports its own fields (`answer`, `steps`, `claims`, `tools`),
+/// not the research pass's `steps_taken`/`text`: the two answers describe different
+/// work, and a mapper that guessed would report zero claims for a pass that filed ten.
+pub fn outcome_from_knowledge(answer: &Value) -> ResearchOutcome {
+    let tools = answer
+        .get("tools")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    ResearchOutcome {
+        ok: answer.get("ok").and_then(Value::as_bool).unwrap_or(false),
+        error: answer
+            .get("error")
+            .and_then(Value::as_str)
+            .map(crate::error::scrub),
+        stored: Vec::new(),
+        answer: answer
+            .get("answer")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        steps: answer.get("steps").and_then(Value::as_u64).unwrap_or_default() as usize,
+        tool_calls: answer
+            .get("tool_calls")
+            .and_then(Value::as_u64)
+            .unwrap_or_default() as usize,
+        claims: answer
+            .get("claims")
+            .and_then(Value::as_u64)
+            .unwrap_or_default() as usize,
+        tools,
     }
 }
 
@@ -139,6 +196,7 @@ pub fn outcome_from_answer(answer: &Value) -> ResearchOutcome {
         ok,
         error,
         stored,
+        claims: 0,
         tools,
         answer: answer
             .get("text")

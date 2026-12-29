@@ -76,6 +76,36 @@ CREATE TABLE IF NOT EXISTS article_topics(
   article_id INTEGER, topic_id INTEGER, score REAL DEFAULT 1, matched TEXT,
   PRIMARY KEY(article_id, topic_id));
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+-- The ontology: the vocabulary the model writes with, and the claims it files.
+--
+-- `edges` is co-occurrence — two names in one story — and it stays that: a
+-- weighted hint, no statement about the world. A row in `onto_claims` is a
+-- statement ("Nvidia is part of the semiconductor industry"), in a predicate the
+-- model chose, with at least one article as its evidence. The reader can see why
+-- it is believed; the model can query it as a pattern.
+--
+-- `subject` and `object` are `entities.id`; `object` is 0 when the claim points at
+-- a literal (`object_text`: a date, a number, a role) rather than another entity.
+-- A zero instead of NULL keeps the UNIQUE index doing its job — SQLite treats two
+-- NULLs as different rows, which would let the same literal claim be filed twice.
+CREATE TABLE IF NOT EXISTS onto_types(
+  name TEXT PRIMARY KEY, parent TEXT, note TEXT,
+  origin TEXT DEFAULT 'model', created TEXT);
+CREATE TABLE IF NOT EXISTS onto_predicates(
+  name TEXT PRIMARY KEY, inverse TEXT, subject_type TEXT, object_type TEXT,
+  note TEXT, origin TEXT DEFAULT 'model', created TEXT);
+CREATE TABLE IF NOT EXISTS onto_claims(
+  id INTEGER PRIMARY KEY,
+  subject INTEGER NOT NULL, predicate TEXT NOT NULL,
+  object INTEGER NOT NULL DEFAULT 0, object_text TEXT NOT NULL DEFAULT '',
+  polarity INTEGER NOT NULL DEFAULT 1, confidence REAL NOT NULL DEFAULT 0.5,
+  status TEXT NOT NULL DEFAULT 'proposed', asserted_by TEXT NOT NULL DEFAULT 'model',
+  first_seen TEXT, last_seen TEXT,
+  UNIQUE(subject, predicate, object, object_text));
+CREATE TABLE IF NOT EXISTS onto_evidence(
+  claim_id INTEGER NOT NULL, article_id INTEGER NOT NULL,
+  quote TEXT NOT NULL DEFAULT '', added TEXT,
+  PRIMARY KEY(claim_id, article_id));
 CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published DESC);
 CREATE INDEX IF NOT EXISTS idx_articles_iso ON articles(iso);
 CREATE INDEX IF NOT EXISTS idx_articles_source ON articles(source_id);
@@ -85,6 +115,10 @@ CREATE INDEX IF NOT EXISTS idx_links_b ON article_links(b);
 CREATE INDEX IF NOT EXISTS idx_entities_count ON entities(count DESC);
 CREATE INDEX IF NOT EXISTS idx_edges_b ON edges(b);
 CREATE INDEX IF NOT EXISTS idx_at_topic ON article_topics(topic_id);
+CREATE INDEX IF NOT EXISTS idx_onto_claims_subject ON onto_claims(subject, predicate);
+CREATE INDEX IF NOT EXISTS idx_onto_claims_object ON onto_claims(object, predicate);
+CREATE INDEX IF NOT EXISTS idx_onto_claims_predicate ON onto_claims(predicate, status);
+CREATE INDEX IF NOT EXISTS idx_onto_evidence_article ON onto_evidence(article_id);
 "#;
 
 /// Indexes that only exist once the columns they name do, plus the three ATLAS
@@ -338,6 +372,10 @@ fn init_is_idempotent_and_creates_every_table() {
         "monitor_runs",
         "monitor_seen",
         "monitors",
+        "onto_claims",
+        "onto_evidence",
+        "onto_predicates",
+        "onto_types",
         "sources",
         "threads",
         "topics",

@@ -350,7 +350,65 @@ One spelling, three places: the store reserves `""` for the `window` scope's key
 (`rust/atlas-desktop/src/data.rs:975`; the card's tests read it at `72`). A row written under any other key for `window` would be
 invisible to all three, which is why the constant exists rather than a literal at each call.
 
-## 13. Invariants
+## 13. The ontology — `onto_types`, `onto_predicates`, `onto_claims`, `onto_evidence`
+
+`edges` says two names appeared in one story; these four tables say what the archive *believes*
+about them, and why. A **type** is what a name is, a **predicate** is how two things are related,
+and a **claim** is one relation the model asserted, with a confidence, a status and — usually —
+the article it read it in. The DDL is `rust/atlas-store/src/schema.rs:91-121` and `Store::init`
+creates all four the first time the archive is opened, so a current archive has them; the crate
+that owns the statements over them is `rust/atlas-ontology` (`read.rs` the SELECTs over a
+`&Connection`, `write.rs`
+`seed`/`define_type`/`define_predicate`/`assert`/`review`, `names.rs` the key shape, `model.rs`
+the structs).
+
+| Table | Columns | Notes |
+| --- | --- | --- |
+| `onto_types` | `name` PK, `parent`, `note`, `origin` (default `model`), `created` | The type registry. `name` is a **key**, not a label: lower-case ASCII letters, digits and single underscores, at most 48 characters, starting with a letter, so `Works for` and `works-for` both become `works_for` and `→` cannot be a name at all (`names::key`). `origin` says who put the row there: `archive` for an `entities.type` value the model already wrote (added by `seed`), `model` for one defined through the tool. `parent` must already be a row, so a hierarchy cannot gain a missing second level |
+| `onto_predicates` | `name` PK, `inverse`, `subject_type`, `object_type`, `note`, `origin`, `created` | The predicate registry: the three seeded structural predicates (`related_to`, `part_of`/`has_part`, `same_as`, `origin = seed`) plus every one the model defines (`origin = model`). `inverse` is the same relation read the other way; `subject_type`/`object_type` are **hints, not gates** — `assert` files the claim and returns a note naming the mismatch, because the archive's own entity types are noisy and refusing a true relation over a label would censor it |
+| `onto_claims` | `id` PK, `subject`, `predicate`, `object` (default `0`), `object_text` (default `''`), `polarity` (default `1`), `confidence` (default `0.5`), `status` (default `proposed`), `asserted_by` (default `model`), `first_seen`, `last_seen`, **UNIQUE(`subject`, `predicate`, `object`, `object_text`)** | One asserted relation. `subject` and `object` are `entities.id`; `object = 0` when the claim points at a literal in `object_text` (a date, a number, a role). `polarity` is always `1` today — no writer sets it to `0` |
+| `onto_evidence` | `claim_id`, `article_id`, `quote` (default `''`), `added`, PK(`claim_id`, `article_id`) | The article a claim was read in, and the sentence from it. `quote` is capped at 400 characters and cut at a word boundary (`names::quote`); one row per article per claim |
+
+Indexes: `idx_onto_claims_subject(subject, predicate)`,
+`idx_onto_claims_object(object, predicate)`, `idx_onto_claims_predicate(predicate, status)`,
+`idx_onto_evidence_article(article_id)`.
+
+Invariants, in the order a writer meets them:
+
+- **A name must resolve to a stored entity.** `subject` and, for an entity claim, `object` go
+  through `read::resolve`, which matches `entities.name` first and `entity_alias.alias` second,
+  both case-insensitively; a name the archive does not hold is refused (`UnknownEntity`), never
+  stored as a new entity. `assert` also refuses an `article_id` that is not in `articles`.
+- **A predicate must already exist.** Asserting `acquired` before anyone defined it is
+  `UnknownPredicate` — with the registry's names in the sentence — not a predicate invented by a
+  typo.
+- **`object = 0` means a literal, and a zero rather than `NULL` is deliberate.** SQLite treats two
+  `NULL`s as different rows, which would let the same literal claim be filed twice; `0` keeps the
+  UNIQUE index doing its job. A claim is entity-to-entity or entity-to-value, never a half-filled
+  row: exactly one of `object`/`object_text` carries the value.
+- **The same statement is one row.** `(subject, predicate, object, object_text)` is UNIQUE: a
+  second `assert` raises `confidence` (`max`, never lower), moves `last_seen`, and adds the
+  article if it is new — it does not file a duplicate.
+- **`status` starts `proposed` and only a review moves it.** `write::review` accepts `proposed`,
+  `accepted` or `rejected` and nothing else; the window never promotes a claim, and the page
+  draws `proposed` as `proposed`. `confidence` is clamped to 0.05–0.99.
+- **A claim can have no evidence, and says so.** The evidence count beside a claim is `0` when
+  the model asserted it without pointing at a story; `read::evidence` joins the stored quote back
+  to the article's headline, publisher and date. No SQL foreign key is declared (no table in the
+  archive declares one), and `Store::prune_old` does not touch these tables: a claim outlives the
+  story that supported it, and after a prune its evidence row keeps the quote while the
+  `LEFT JOIN` yields no headline.
+
+**Who writes, who reads.** The agent writes: `atlas-ingest`'s ontology handlers call the crate
+inside `Store::in_transaction`, so a claim and its evidence commit together and a refused claim
+commits nothing. The window never writes: `Archive::knowledge`
+(`rust/atlas-desktop/src/data.rs:1311`) reads the stats, the registries and the newest 160 claims
+in one pass over the read-only connection, `claim_evidence` (`:1343`) reads one claim's articles
+on the click that opens it, and an archive whose tables are not there yet gets a sentence rather
+than a failed read. Claims are queried newest first (`last_seen`), at most
+`atlas_ontology::MAX_ROWS` = 200 rows per read.
+
+## 14. Invariants
 
 Load-bearing rules. Break one and a UI page, a tool or a check is wrong — not just less pretty.
 
@@ -403,7 +461,7 @@ Load-bearing rules. Break one and a UI page, a tool or a check is wrong — not 
 12. **`sources.rss` is UNIQUE, including the pseudo feeds.** A new AI publisher must use
     `"ai:<name>"`; inserting a second row with an empty `rss` fails.
 
-## 14. Where to verify
+## 15. Where to verify
 
 The Python check scripts this section used to name (`tools/freshness_check.py` and its five
 siblings) were deleted with `server/`. Each invariant is now asserted by the Rust test that owns

@@ -243,6 +243,10 @@ enum Speaker {
     /// The app itself: the reason a question has no answer. Kept in the transcript so
     /// it stays next to what it is about, and never sent to the model.
     Note,
+    /// The loop folded older turns into a summary because the window was full. A
+    /// note like [`Speaker::Note`] — the reader sees what happened to their
+    /// conversation, and the model does not see a line about the loop.
+    Compacted,
 }
 
 impl Speaker {
@@ -251,6 +255,7 @@ impl Speaker {
             Speaker::You => "You",
             Speaker::Atlas => "Atlas",
             Speaker::Note => "Not answered",
+            Speaker::Compacted => "Context",
         }
     }
 }
@@ -382,6 +387,12 @@ pub struct ChatState {
     live: Option<Live>,
     /// The question a failed turn was about, so Retry can ask it again.
     retry: Option<String>,
+    /// The model's window, as the archive's `meta` row mirrors it. `None` until the
+    /// app reads it; the loop falls back to [`crate::agent::DEFAULT_CONTEXT`].
+    context: Option<usize>,
+    /// The handover the loop wrote when it last compacted. It travels at the head of
+    /// the next request so the turns the page no longer sends are not lost.
+    summary: Option<String>,
     /// Follow the newest line; a reader who scrolls up turns this off.
     follow: bool,
     /// The composer takes the keyboard once, when the page first opens.
@@ -588,9 +599,15 @@ impl ChatState {
         self.follow = true;
     }
 
+    /// Tell the page the model's window, read by the shell from the archive.
+    pub fn set_context(&mut self, context: usize) {
+        self.context = Some(context.max(2_048));
+    }
+
     /// The conversation as the model is sent it: the reader's lines and the model's, in
-    /// order, cut to what one request can carry. A [`Speaker::Note`] is the app talking
-    /// to the reader and is not part of the conversation.
+    /// order, cut to what one request can carry. A [`Speaker::Note`] and a
+    /// [`Speaker::Compacted`] note are the app talking to the reader and are not part
+    /// of the conversation; a stored summary is, at the head of the request.
     fn messages(&self) -> Vec<Message> {
         let mut out: Vec<Message> = Vec::new();
         for line in &self.transcript {
@@ -598,13 +615,26 @@ impl ChatState {
             let message = match line.speaker {
                 Speaker::You => Message::user(words),
                 Speaker::Atlas => Message::assistant(words),
-                Speaker::Note => continue,
+                Speaker::Note | Speaker::Compacted => continue,
             };
             out.push(message);
         }
         if out.len() > KEEP_TURNS {
             let oldest = out.len() - KEEP_TURNS;
             out.drain(..oldest);
+        }
+        // The summary goes in front *after* the trim: it is the memory of the turns
+        // the cap just dropped, and a head-first summary would be the first thing the
+        // oldest-first trim threw away.
+        if let Some(summary) = self.summary.as_ref().filter(|text| !text.trim().is_empty()) {
+            out.insert(
+                0,
+                Message::user(format!(
+                    "{CONTEXT_OPEN}\n[Earlier conversation, compacted so it fits this window. \
+                     This is a summary of what was already said and read.]\n{summary}\n\
+                     {CONTEXT_CLOSE}"
+                )),
+            );
         }
         out
     }
@@ -674,6 +704,7 @@ impl ChatState {
     /// running is what the `looking up` line is for.
     fn start(&mut self, model_url: &str, budget: crate::http::Budget) {
         let turns = self.messages();
+        let context = self.context.unwrap_or(crate::agent::DEFAULT_CONTEXT);
         let url = model_url.to_string();
         let (archive, hours) = self.point();
         let receiver = off_the_drawing_thread(move |sender| {
@@ -684,12 +715,13 @@ impl ChatState {
                 // A closed channel means the window went away first: nothing to send.
                 let _ = sender.send(event);
             };
-            crate::agent::run(
+            crate::agent::run_with_context(
                 &archive,
                 &url,
                 SYSTEM,
                 outgoing(&block, &turns),
                 budget,
+                context,
                 &mut send,
             );
         });
@@ -731,6 +763,41 @@ impl ChatState {
                     if let Some(live) = self.live.as_mut() {
                         live.tool = Some(line);
                     }
+                    self.follow = true;
+                }
+                Ok(Update::Compacting { folded }) => {
+                    if let Some(live) = self.live.as_mut() {
+                        live.tool = Some(format!(
+                            "the window is full — folding {folded} older messages into a summary"
+                        ));
+                    }
+                    self.follow = true;
+                }
+                Ok(Update::Compacted {
+                    summary,
+                    folded,
+                    kept,
+                }) => {
+                    if !summary.trim().is_empty() {
+                        self.summary = Some(summary);
+                    }
+                    if let Some(live) = self.live.as_mut() {
+                        live.tool = None;
+                    }
+                    let text = if self.summary.is_some() {
+                        format!(
+                            "The conversation reached the model's context window, so {folded} \
+                             older messages were folded into a summary. The last {kept} are still \
+                             word for word; the summary travels with the next question."
+                        )
+                    } else {
+                        format!(
+                            "The conversation reached the model's context window and the summary \
+                             could not be written, so {folded} older messages were dropped. The \
+                             last {kept} are still here."
+                        )
+                    };
+                    self.transcript.push(Line::new(Speaker::Compacted, text));
                     self.follow = true;
                 }
                 Ok(Update::Done(outcome)) => {
@@ -1083,6 +1150,7 @@ fn line_card(ui: &mut egui::Ui, line: &Line, index: usize, acts: &mut Vec<Act>) 
             Speaker::Atlas => "Copy this answer",
             Speaker::You => "Put this question back in the box",
             Speaker::Note => "",
+            Speaker::Compacted => "",
         };
         let button = if hint.is_empty() {
             button
@@ -1094,6 +1162,7 @@ fn line_card(ui: &mut egui::Ui, line: &Line, index: usize, acts: &mut Vec<Act>) 
                 Speaker::Atlas => acts.push(Act::Copy(line.text.clone())),
                 Speaker::You => acts.push(Act::Edit(line.text.clone())),
                 Speaker::Note => {}
+                Speaker::Compacted => {}
             }
         }
         if let Some(question) = line.failed.clone() {

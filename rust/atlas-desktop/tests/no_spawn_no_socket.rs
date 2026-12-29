@@ -1383,9 +1383,12 @@ fn the_window_declares_no_http_client() {
         !runtime.is_empty(),
         "no [dependencies] were read from Cargo.toml — this rule would pass without looking"
     );
-    // A review gate as well as a denylist: the four crates below are the whole of what
-    // this window is allowed to be built from, so a fifth arrives by decision.
-    let expected: BTreeSet<String> = ["eframe", "egui", "rusqlite", "serde_json"]
+    // A review gate as well as a denylist: the crates below are the whole of what
+    // this window is allowed to be built from, so a sixth arrives by decision.
+    // `atlas-ontology` is this workspace's read layer: its one external crate is the
+    // `rusqlite` already listed, and it opens no socket and starts no process.
+    let expected: BTreeSet<String> =
+        ["eframe", "egui", "rusqlite", "serde_json", "atlas-ontology"]
         .iter()
         .map(|name| name.to_string())
         .collect();

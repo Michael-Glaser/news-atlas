@@ -43,6 +43,7 @@ members = [
     "atlas-text",
     "atlas-places",
     "atlas-graph",
+    "atlas-ontology",
     "atlas-topics",
     "atlas-dates",
     "atlas-store",

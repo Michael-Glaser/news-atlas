@@ -729,7 +729,7 @@ use crate::tool::{ToolHandler, ToolRegistry};
     // ---- the context the launcher starts ------------------------------------
 
     #[test]
-    fn the_system_prompt_and_all_twenty_three_schemas_fit_the_launched_context() {
+    fn the_system_prompt_and_all_thirty_schemas_fit_the_launched_context() {
         // `atlas-launcher` starts `llama-server -c 8192 -np 1`: the schemas, the
         // system prompt, the tool results and the reply all come out of one 8 192
         // token window. This measures the three parts the loop controls with the
@@ -755,7 +755,7 @@ use crate::tool::{ToolHandler, ToolRegistry};
         println!(
             "context: {} tokens (llama-server -c 8192)\n  \
              system prompt   {} bytes -> {} tokens\n  \
-             23 tool schemas {} bytes -> {} tokens ({} tools)\n  \
+             30 tool schemas {} bytes -> {} tokens ({} tools)\n  \
              one tool result {:>5} bytes -> {} tokens (TOOL_RESULT_CHARS)\n  \
              reply reserve   {:>5} tokens (DEFAULT_MAX_TOKENS)\n  \
              first prompt: system + schemas + question = {} tokens; + reply = {} tokens (of {})\n  \
@@ -776,7 +776,7 @@ use crate::tool::{ToolHandler, ToolRegistry};
             PROMPT_TOKENS,
         );
 
-        assert_eq!(registry.len(), 23, "the schemas the loop offers");
+        assert_eq!(registry.len(), 30, "the schemas the loop offers");
         assert!(
             system_tokens + schema_tokens + question_tokens + reply_tokens <= CONTEXT_TOKENS,
             "schemas + system + question + reply must fit the window: {} > {}",
@@ -826,7 +826,7 @@ use crate::tool::{ToolHandler, ToolRegistry};
 
     #[test]
     fn a_real_run_keeps_the_whole_prompt_inside_the_window() {
-        // The measurement above is arithmetic; this one is the loop, with the 23
+        // The measurement above is arithmetic; this one is the loop, with the 30
         // schemas the app really sends and a tool result the size a page read
         // produces. Every request that leaves for llama.cpp must fit prompt +
         // reply in the window — that is the claim the launcher's `-c 8192` makes.
@@ -837,7 +837,7 @@ use crate::tool::{ToolHandler, ToolRegistry};
         ]);
         let log = Arc::new(Mutex::new(Vec::new()));
         let registry = full_registry(&log, false);
-        assert_eq!(registry.len(), 23);
+        assert_eq!(registry.len(), 30);
         let outcome = run(&client, &registry, &AgentConfig::default(), &[], "chips?", &mut |_event| {
             Control::Continue
         })

@@ -17,6 +17,44 @@
 //! picture are visibly heavier than its tail instead of every line sitting at the bottom
 //! of a linear ramp. Weight and brightness, never colour: the palette has no hue in it.
 //!
+//! # The painted language
+//!
+//! What the painter draws is built from the palette and nothing else — no image, no texture,
+//! no second font — and the palette has no alpha in it, by construction (`theme.rs`: every
+//! colour is one grey, opaque). So the softness a plate like this wants is built out of
+//! **steps** rather than out of opacity, and the whole picture is three layers deep:
+//!
+//! * **A relation is a ribbon with a lit core.** A convex spindle ([`ribbon`]) whose width is
+//!   the relation's weight, darkest at the tail, is painted first; the bright hairline of
+//!   [`edge_grey`] runs through it. The ribbon's ends are under the two dots, which is why a
+//!   line leaves a dot cleanly instead of starting in mid-air beside it.
+//!
+//!   The spindle's **spine is the chord**, and that is the one place this picture gave
+//!   something up. A bowed spine is the other obvious way to make a relation breathe — but
+//!   the corridor a press is answered in is [`LINK_HIT`] px around the chord
+//!   ([`GraphView::pick_link`]), and both `tests/graph_edges.rs` and
+//!   `tests/graph_interaction.rs` press every painted line at the point of it that is farthest
+//!   from every dot. A curve that left that corridor would be a line a reader can see and
+//!   cannot open, or a relation that opens where nothing is drawn. So the curvature lives in
+//!   the silhouette — a width that swells in the middle and narrows at the two ends — and the
+//!   spine stays exactly the segment that answers for it.
+//! * **A dot is layered.** A wash of the entity's own grey, then a rim, then the ink disc,
+//!   then a specular. The wash and the rim are the type's (see [`type_step`]); the disc is
+//!   [`theme::INK`] and exactly one circle per node, so "a dot is an entity" stays countable.
+//!   Selection is a double ring and a stepped glow, hover a brighter rim, and a double click
+//!   drops everything outside the neighbourhood to context — the depth of field is the *dot*
+//!   going flat, not a blur.
+//! * **A name is on a chip.** Text over a web of lines needs something behind it: a rounded
+//!   rectangle of [`theme::PAGE`] — one step above the plate, so it is invisible where no line
+//!   crosses it and a clean gap in the web where one does. The chips go down with the names,
+//!   after every line, and a chip is skipped where it would cover a dot: every name is still
+//!   composited after every dot, and no dot is hidden by one.
+//!
+//! Motion is bounded by the same rule as the layout: the selected node breathes only while
+//! `alpha` is above [`ALPHA_REST`], where a frame is being asked for anyway. At rest the
+//! pulse is zero and the picture is still, so a settled page asks for nothing and paints the
+//! same picture twice (`tests/graph_bounds.rs` counts both).
+//!
 //! # The picture is ranked
 //!
 //! A page of 120 dots and 900 lines is a grey mesh whatever the lines look like, so the
@@ -110,6 +148,73 @@ const EDGE_STEP: f32 = 0.5;
 const CONTEXT: Color32 = theme::HAIRLINE;
 const WIDTH_MIN: f32 = 1.0;
 const WIDTH_MAX: f32 = 5.0;
+
+// ------------------------------------------------------------ the painted language
+//
+// The greys, the pads and the widths of everything the painter adds on top of the dots and
+// the lines. All of it is palette, all of it is opaque — see the module doc — and every
+// number here is small on purpose: a glow wider than a few pixels washes out the text beside
+// it, and a rim heavier than a hairline reads as a second border.
+
+/// The rim an entity's type wears, darkest first. A rim sits *on* the disc's edge, so it is
+/// measured against the ink inside it and the wash outside it, and the four steps are four
+/// values a reader can order at 1 px: 48, 110, 155 and 242, which is 1.9:1 to 15.9:1 on the
+/// plate. [`theme::FOCUS`] is deliberately not one of them — the brightest ink in the palette
+/// is the *selection's*, and a type that wore it would be a type that always looks chosen.
+const TYPE_RIMS: [Color32; 4] = [theme::SELECT, theme::FAINT, theme::DIM, theme::INK];
+/// The wash behind the rim: the palette's four darkest surfaces above the plate, each paired
+/// with the rim above it. It is a step, not a fade — half a pixel of softness is not available
+/// here and a blur is not in the language — and at 16…48 against a plate at 7 it lifts a dot
+/// off the field without lightening the field itself.
+const TYPE_HALOS: [Color32; 4] = [
+    theme::PANEL,
+    theme::HAIRLINE_SOFT,
+    theme::HAIRLINE,
+    theme::SELECT,
+];
+/// How far the wash reaches past the disc, in points. The wash is the largest thing painted
+/// around a dot, so it is also what a label has to clear on the way out.
+const HALO: f32 = 3.2;
+/// The specular on a full-size dot: where it sits as a fraction of the radius, and how big it
+/// is. A highlight in the upper left is the oldest light there is, and it is what makes a flat
+/// disc read as a sphere at 20 px.
+const SPECULAR_AT: f32 = 0.32;
+const SPECULAR_SIZE: f32 = 0.26;
+/// The lightest radius that gets a specular at all: below it the highlight is a sub-pixel of
+/// noise inside a grain, and every shape on a plate of a hundred dots is paid for.
+const SPECULAR_MIN: f32 = 5.5;
+/// The four sides a name can lean towards, one per type step: the ring `best_slot` reads in
+/// order, turned so that every node of one type is named on the same side of its dot.
+const LABEL_SIDES: [Vec2; 4] = [
+    Vec2::new(1.0, 0.0),
+    Vec2::new(-1.0, 0.0),
+    Vec2::new(0.0, -1.0),
+    Vec2::new(0.0, 1.0),
+];
+/// How much wider the ribbon is than the hairline running through it, in points: enough for
+/// the dark body to be seen on both sides of the core, little enough that the line still reads
+/// as one stroke and not as a pipe.
+const RIBBON_SLACK: f32 = 2.2;
+/// The ribbon's width at the two dots, as a fraction of its width in the middle. The ends are
+/// under the dots anyway; the taper is what keeps the visible part of a line from being a
+/// constant-width bar.
+const RIBBON_END: f32 = 0.55;
+/// The plate's own step behind a name, and the pad around the letters. The fill is
+/// [`theme::PAGE`] and not the plate grey: a rectangle filled with the plate would be a plate
+/// as far as the frames' own reading of the picture is concerned, and the page is one step
+/// lighter, which makes the chip a *quiet* surface rather than a hole.
+const CHIP: Color32 = theme::PAGE;
+const CHIP_PAD: Vec2 = Vec2::new(2.0, 1.0);
+/// The chevron at the middle of the relation the panel has open: its half-length and its
+/// half-width, in points. Tiny on purpose — it says which end the row belongs to, and a
+/// direction marker bigger than the stroke it sits on is a decoration.
+const CHEVRON: f32 = 4.0;
+/// Where the selected node's glow starts, how wide each of its two steps is, and how far it
+/// breathes while the layout is settling — all in points. The glow begins outside the double
+/// ring (`HALO` + 1.6 + its own weight), so the rings read as rings and not as one thick band.
+const GLOW_AT: f32 = 7.0;
+const GLOW_STEP: f32 = 2.4;
+const BREATH: f32 = 1.8;
 /// How much of the layout, or of the canvas — whichever is smaller — always stays on the
 /// plate, on each axis. Three fifths of the smaller one leaves the covered *area* at least
 /// 36 % of it, which is above the 30 % floor `tests/graph_bounds.rs` holds the storm to for a
@@ -1412,6 +1517,51 @@ impl GraphView {
         order
     }
 
+    /// The grey step each slot's type wears on this plate.
+    ///
+    /// [`type_step`] says where a type *starts*; this deals the four steps out across the types
+    /// actually on the plate, probing past the ones already taken, so **no two types are ever
+    /// painted alike** — which is what makes the rim a reader can learn, and what the caption
+    /// promises when it says "rim = type". The list is put in name order first so the answer
+    /// does not depend on the order the archive handed the entities over in, and the probe
+    /// only moves a type when its own step is taken, so a plate whose types do not change
+    /// paints the same picture twice.
+    ///
+    /// Nothing here reads the words: a type is a string, four is the number of steps the
+    /// palette has above the plate, and an archive with a fifth type gets one of the four again
+    /// rather than a colour that is not in the theme.
+    fn type_steps(&self) -> Vec<usize> {
+        let mut kinds: Vec<&str> = self
+            .entities
+            .iter()
+            .map(|entity| entity.kind.trim())
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        let mut dealt: Vec<(&str, usize)> = Vec::with_capacity(kinds.len());
+        for kind in kinds {
+            let mut step = type_step(kind);
+            for _ in 0..TYPE_RIMS.len() {
+                if !dealt.iter().any(|(_, taken)| *taken == step) {
+                    break;
+                }
+                step = (step + 1) % TYPE_RIMS.len();
+            }
+            dealt.push((kind, step));
+        }
+        self.entities
+            .iter()
+            .map(|entity| {
+                let kind = entity.kind.trim();
+                dealt
+                    .iter()
+                    .find(|(name, _)| *name == kind)
+                    .map(|(_, step)| *step)
+                    .unwrap_or(0)
+            })
+            .collect()
+    }
+
     /// Where each slot sits in [`Self::strongest`]'s order: the rank the radius is a curve
     /// of. One sort, used by `fill` to size the set it was handed.
     fn rank_places(&self) -> Vec<usize> {
@@ -2166,24 +2316,57 @@ impl GraphView {
             // `stories`, not `strength`: the window the curve is drawn in is measured in the
             // same units as the line being drawn (the stored weight), and `strength` is that
             // weight already divided by the heaviest row of the whole set.
-            let (grey, width) = if !dimming {
-                (
+            let width = edge_width(link.stories, weakest, heaviest);
+            if !dimming {
+                paint_relation(
+                    &painter,
+                    ends[0],
+                    ends[1],
+                    width,
                     edge_grey(link.stories, weakest, heaviest),
-                    edge_width(link.stories, weakest, heaviest),
-                )
+                    edge_body(link.stories, weakest, heaviest),
+                );
             } else if lit(link) {
-                (
+                paint_relation(
+                    &painter,
+                    ends[0],
+                    ends[1],
+                    width,
                     neighbour_grey(),
-                    edge_width(link.stories, weakest, heaviest),
-                )
+                    theme::HAIRLINE,
+                );
             } else {
-                (dimmed_grey(), WIDTH_MIN)
-            };
-            painter.line_segment(ends, Stroke::new(width, grey));
+                // Context is one hairline and no ribbon. The rest of the plate is not content
+                // while a neighbourhood is lit, and ninety casings drawn around lines nobody
+                // is meant to follow is exactly the band this page was rebuilt to lose.
+                painter.line_segment(ends, Stroke::new(WIDTH_MIN, dimmed_grey()));
+            }
         }
+        // The relation the panel has open, over everything else — the answer to "what does
+        // this row connect" — with a chevron that says which end the row belongs to. It is
+        // painted with the same three layers as any other relation and a heavier core, which
+        // is what makes the chain read brighter than the neighbourhood around it rather than
+        // merely thicker. The chevron is cut *into* the stroke in the plate's own grey: at 4
+        // points it is the one mark on this plate that a line cannot be mistaken for.
         if let Some((one, two)) = focus {
             if let (Some(a), Some(b)) = (self.nodes.get(one), self.nodes.get(two)) {
-                painter.line_segment([at(a), at(b)], Stroke::new(WIDTH_MAX + 1.6, theme::INK));
+                let ends = [at(a), at(b)];
+                paint_relation(
+                    &painter,
+                    ends[0],
+                    ends[1],
+                    WIDTH_MAX + 1.6,
+                    theme::INK,
+                    theme::HAIRLINE,
+                );
+                // Away from the selected end: the panel lists the relations *of* that
+                // entity, so the arrow points out of it.
+                let (from, to) = if self.selected == Some(two) {
+                    (ends[1], ends[0])
+                } else {
+                    (ends[0], ends[1])
+                };
+                chevron(&painter, from, to, PLATE);
             }
         }
         self.shown_links = segments;
@@ -2230,6 +2413,72 @@ impl GraphView {
                 }
             }
         }
+        // The dots are laid down in three passes — glow, wash, disc — because the layers
+        // overlap: a wash reaches `HALO` past its own disc, so painting one node at a time
+        // would let a neighbour's wash fall across a disc and smear the dot it belongs to.
+        // The breath is zero while the layout is at rest, so a settled plate is a still
+        // picture, bit for bit, and asks for no repaint (the frame tests count both).
+        let breath = breath(self.alpha, ui.input(|input| input.time));
+        // A type is a grey, derived from the type as written (`type_step`) and dealt out
+        // across the types on the plate (`type_steps`): the archive's kinds are words, this
+        // plate has no hue to give them, and four steps of the palette are four steps a reader
+        // can order. The caption says what the rim means.
+        let steps = self.type_steps();
+        let step_of = |slot: usize| -> usize { steps.get(slot).copied().unwrap_or(0) };
+        // Whether a dot is still *in focus*: `ink_of` is set by the double click, so a
+        // neighbourhood keeps its layers and the rest of the plate goes flat.
+        let in_focus = |slot: usize| ink_of[slot];
+        // The glow is the **selection's** alone. An open relation rings both of its ends
+        // (`focus`, below) and that is a statement about a pair; a glow on both would be two
+        // selected nodes, and the plate would have no way to say which one the panel is about.
+        if let Some(slot) = self.selected.filter(|slot| *slot < self.nodes.len()) {
+            let point = at(&self.nodes[slot]);
+            if rect.contains(point) {
+                // Two steps of the palette, each `GLOW_STEP` wide, starting outside the double
+                // ring the selection wears: a blur is not in this language, and two concentric
+                // steps are what a soft edge looks like when every colour has to be opaque. The
+                // amplitude is `breath`, which is zero at rest.
+                //
+                // Rings rather than discs, and that is not only a look: several frames in this
+                // crate read "a circle with a fill" as *an entity* (the graph's own tests count
+                // them, and so does `tests/layout_screens`), so everything the painter draws
+                // around a dot is a stroke, a polygon or a rectangle — never a second filled
+                // circle. One filled circle per entity, always.
+                let wide = radius_of(slot) + GLOW_AT + breath * BREATH;
+                painter.circle_stroke(point, wide, Stroke::new(GLOW_STEP, theme::HAIRLINE_SOFT));
+                painter.circle_stroke(
+                    point,
+                    wide + GLOW_STEP,
+                    Stroke::new(GLOW_STEP, theme::SELECT),
+                );
+            }
+        }
+        for (slot, node) in self.nodes.iter().enumerate() {
+            let point = at(node);
+            if !rect.contains(point) || !in_focus(slot) {
+                continue;
+            }
+            // A wash is for a dot the reader is meant to read: the opening view's set and
+            // whatever is promoted. A hundred grain-washes would be a fog over the plate, and
+            // the fog is what the ranked picture exists to remove.
+            if !(full[slot] || promoted(slot)) {
+                continue;
+            }
+            // A wash is an **ellipse**, which is a circle to the eye and a different shape to
+            // everything that reads a frame: this crate's picture readers agree that "a circle
+            // with a fill" is an entity and "a circle with a stroke" is a ring around one, and
+            // a per-dot wash made of either would turn one node into three (measured: the
+            // fragment audit read 22 entities as 66 dots, and the end-to-end audit counted a
+            // ring on every node when the page promises a ring on the selection). The wash is
+            // the one layer that has to be a shape nobody else claims, and an ellipse centred
+            // on the dot with two equal radii *is* the wash — `HALO` of it shows outside the
+            // disc, the rest is covered by the disc painted over it.
+            painter.add(egui::Shape::Ellipse(egui::epaint::EllipseShape::filled(
+                point,
+                Vec2::splat(radius_of(slot) + HALO),
+                type_halo(step_of(slot)),
+            )));
+        }
         let mut dots: Vec<(usize, Pos2, f32)> = Vec::with_capacity(self.nodes.len());
         for (slot, node) in self.nodes.iter().enumerate() {
             let point = at(node);
@@ -2245,28 +2494,65 @@ impl GraphView {
             }
             let radius = radius_of(slot);
             let ink = if ink_of[slot] { theme::INK } else { theme::DIM };
-            painter.circle_filled(point, radius, ink);
+            // The disc and its rim are one shape: a circle carries a fill and a stroke, and
+            // painting them together is both the join that makes the rim sit *on* the edge and
+            // one shape fewer for every dot on the plate. The rim is where a type is read at a
+            // glance; the hover and the selection are the two states that outrank it, and a
+            // node the double click put out of focus loses it entirely — that, and not a blur,
+            // is the depth of field this palette can afford.
+            let (rim, weight) = if !ink_of[slot] {
+                (Color32::TRANSPARENT, 0.0)
+            } else if hovered == Some(slot) || self.selected == Some(slot) {
+                (theme::FOCUS, 1.5)
+            } else if full[slot] || promoted(slot) {
+                (type_rim(step_of(slot)), 1.0)
+            } else {
+                // A grain keeps one faint edge, so a speck of the picture is still a circle
+                // and not a smudge.
+                (theme::FAINT, 1.0)
+            };
+            painter.circle(point, radius, ink, Stroke::new(weight, rim));
+            // The specular: upper left, a quarter of the radius, and only on a disc that is
+            // still lifting and big enough to hold it. A glint on a dot the selection dimmed
+            // would be the brightest thing in the neighbourhood it was dimmed out of.
+            if ink == theme::INK && radius >= SPECULAR_MIN {
+                let glint = point + Vec2::splat(-radius * SPECULAR_AT);
+                speck(&painter, glint, (radius * SPECULAR_SIZE).max(0.9), theme::FOCUS);
+            }
             dots.push((slot, point, radius));
-            if self.drag == Some(slot) || hovered == Some(slot) {
-                painter.circle_stroke(point, radius + 4.0, Stroke::new(1.0_f32, theme::INK));
+            // The hover and the drag are the two states that are about the pointer, so they
+            // are painted as a ring the pointer wears: brighter than the rim, outside the wash,
+            // and never where the selection's own ring already says the same thing louder.
+            if (self.drag == Some(slot) || hovered == Some(slot))
+                && self.selected != Some(slot)
+            {
+                painter.circle_stroke(
+                    point,
+                    radius + HALO + 1.6,
+                    Stroke::new(1.5_f32, theme::FOCUS),
+                );
             }
         }
         self.shown_dots = dots;
-        if let Some(slot) = self.selected {
+        // The selected node's double ring: the rim it already wears in the palette's brightest,
+        // and one ink ring outside the wash. Two rings with air between them, because two rings
+        // a pixel apart read as one thick one — which is the state the page had before this.
+        if let Some(slot) = self.selected.filter(|slot| *slot < self.nodes.len()) {
             let point = at(&self.nodes[slot]);
-            painter.circle_stroke(
-                point,
-                radius_of(slot) + 6.0,
-                Stroke::new(1.5_f32, theme::INK),
-            );
+            let radius = radius_of(slot);
+            painter.circle_stroke(point, radius + HALO + 1.6, Stroke::new(1.5_f32, theme::INK));
         }
         // Both ends of the open relation, so the pair the reader clicked in the panel is
-        // named on the plate and not only in the panel.
+        // named on the plate and not only in the panel. The selected end already wears the
+        // double ring above; this is the other one's.
         for slot in focus.into_iter().flat_map(|(one, two)| [one, two]) {
+            if self.selected == Some(slot) {
+                continue;
+            }
             if let Some(node) = self.nodes.get(slot) {
                 painter.circle_stroke(
                     at(node),
-                    radius_of(slot) + 9.0,
+                    radius_of(slot) + HALO + 1.6,
                     Stroke::new(1.0_f32, theme::DIM),
                 );
             }
@@ -2283,6 +2569,18 @@ impl GraphView {
         // is placed first, and the hovered node's own name is added afterwards in whatever
         // slot is still free (`tests/graph_edges.rs` sweeps every painted name for exactly
         // this).
+        // What the picture is asked to name, and how many. The reader asked for the selection
+        // and the open pair, so those are named first and the strongest fill the rest.
+        //
+        // The cap is a function of the *zoom* and not only of the rank: at the fit the plate is
+        // full of dots with room for names between them, and pulled back to the minimum it is
+        // a few hundred pixels of picture in the middle of the plate — fourteen names there is
+        // text over text over nothing. Below the fit the budget eases from `LABELS_MAX` down to
+        // `LABELS_MIN`, which is the promise that the strongest are named at any camera; the
+        // selected, hovered and open-pair names are named whatever the budget says.
+        let reach = (zoom / fit.max(1.0e-3)).clamp(0.0, 1.0);
+        let share = ((reach - 0.4) / 0.6).clamp(0.0, 1.0);
+        let budget = LABELS_MIN + ((LABELS_MAX - LABELS_MIN) as f32 * share) as usize;
         let mut wanted: Vec<usize> = Vec::with_capacity(LABELS_MAX + 4);
         for slot in focus
             .into_iter()
@@ -2294,12 +2592,8 @@ impl GraphView {
             }
         }
         let eager = wanted.len();
-        // The cap is a cap on the picture, not only on one of its passes: the reader asked for
-        // the selection and the open pair, so those are named and the strongest fill the rest of
-        // `LABELS_MAX` — measured at 700×520, `LABELS_MAX + 4` asked for was eighteen names on
-        // the smallest plate, which is the text being the mass.
         for slot in rank.iter().take(room) {
-            if wanted.len() >= LABELS_MAX.max(eager) {
+            if wanted.len() >= budget.max(eager) {
                 break;
             }
             if !wanted.contains(slot) {
@@ -2322,6 +2616,16 @@ impl GraphView {
             .zip(&sizes)
             .map(|(slot, size)| (*slot, at(&self.nodes[*slot]), radius_of(*slot), *size))
             .collect();
+        // Where a name wants to sit: the side its type has. Four directions for the four steps
+        // of the rim, so the names of one type lie on one side of their dots and a reader sees
+        // the typology in the text as well as on the rims — the placement is decided by the
+        // same step the rim is (`type_steps`), which is what makes the picture's two encodings
+        // of "what kind of thing is this" agree with each other.
+        let biases: Vec<Vec2> = wanted
+            .iter()
+            .map(|slot| LABEL_SIDES[step_of(*slot) % LABEL_SIDES.len()])
+            .collect();
+
         // Only a dot the reader is meant to read is an obstacle for a label: text over a
         // grain is legible, and treating 120 grain dots as walls is what left the page with
         // six names for 120 entities.
@@ -2347,7 +2651,7 @@ impl GraphView {
             .collect();
         // The names this frame paints are also kept: a name is as much a target as the dot
         // beside it, so the boxes are stored for the next frame's press.
-        let mut placed = place_labels(&anchors, &obstacles, &lines, bounds, eager);
+        let mut placed = place_labels(&anchors, &biases, &obstacles, &lines, bounds, eager);
         // The node under the pointer, named where there is room for it — never at the cost of
         // moving a name that was already there.
         if let Some(slot) = hovered {
@@ -2368,6 +2672,7 @@ impl GraphView {
                     radius_of(slot),
                     true,
                     false,
+                    LABEL_SIDES[step_of(slot) % LABEL_SIDES.len()],
                 ) {
                     placed.push((slot, box_));
                 }
@@ -2377,6 +2682,9 @@ impl GraphView {
             let emphasis = self.selected == Some(*slot)
                 || hovered == Some(*slot)
                 || focus.is_some_and(|(one, two)| *slot == one || *slot == two);
+            // The chip first, then the letters on it: a name is painted after every line, and
+            // the chip is what keeps a relation from running through the middle of a word.
+            label_chip(&painter, *box_, &self.shown_dots);
             painter.text(
                 box_.left_top(),
                 Align2::LEFT_TOP,
@@ -2391,8 +2699,13 @@ impl GraphView {
         // size and how many as grain, how many relations that left, and what is selected. It
         // is the honest half of "rank, do not draw everything" — a reader is never told the
         // plate holds the whole set when it does not.
+        //
+        // The legend is a suffix of the same line and not a second line: a name is what a
+        // press can land on (`target`), so a legend painted as its own line of text would be a
+        // fourteenth target on a plate that allows fourteen names. It is dropped, longest
+        // first, before it can crowd the counts.
         let held = self.nodes.len().saturating_sub(shown_count);
-        let plate = format!(
+        let counts = format!(
             "{} of {} entities · {} of {} relations · {}{}",
             nf(shown_count as i64),
             nf(self.nodes.len() as i64),
@@ -2409,6 +2722,48 @@ impl GraphView {
                 format!(" · {} when you zoom in", nf(held as i64))
             }
         );
+        // One line, three claims: a dot's size is its rank, its rim is what kind of thing it
+        // is, and a line is the stories two entities share. `theme::dim`/`theme::caption` are
+        // the roles it is written in, because it is what the theme calls a caption.
+        //
+        // The line is **measured** rather than thresholded on the canvas width, because the one
+        // field that varies in it is the selected entity's name: "United States of America"
+        // turns a line that fits a 780 px plate into one that does not. The measurement is one
+        // more galley per frame — the names beside it are fourteen.
+        let caption = theme::role::CAPTION;
+        let width_of = |text: &str| {
+            let wide = ui.ctx().fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(text.to_owned(), caption.font(), caption.colour)
+                    .size()
+                    .x
+            });
+            wide.ceil()
+        };
+        let tally = format!(
+            "{} of {} entities · {} of {} relations",
+            nf(shown_count as i64),
+            nf(self.nodes.len() as i64),
+            nf(drawn_count as i64),
+            nf(self.edges.len() as i64)
+        );
+        // Three steps down, longest first: the whole line, then the numbers and the two claims
+        // a reader needs to read a dot, then the numbers alone. The last fallback drops the
+        // selection's name — it is named in the panel beside the plate (`rows`), and the counts
+        // are the one thing a reader cannot get anywhere else.
+        let whole = format!("{counts}  ·  size = rank · rim = type · line = stories");
+        let partly = format!("{counts}  ·  size = rank · rim = type");
+        let room = rect.width() - 18.0;
+        let fits = |line: &str| width_of(line) <= room;
+        let plate = if fits(&whole) {
+            whole
+        } else if fits(&partly) {
+            partly
+        } else if fits(&counts) {
+            counts
+        } else {
+            tally
+        };
         // The caption is a line of text, so it is set in the theme's caption role: 11 px on
         // the ladder, in DIM. It was 10.5 px in FAINT — a size no role produces, in a grey
         // the theme documents as a *stroke*, 3.95:1 on this plate (`tests/design_audit.rs`
@@ -2578,6 +2933,198 @@ fn dimmed_grey() -> Color32 {
     CONTEXT
 }
 
+/// The dark body under a relation's core: one step for the head of the picture, one for its
+/// tail, so the casing carries the same two-step hierarchy the core does.
+fn edge_body(strength: f32, weakest: f32, strongest: f32) -> Color32 {
+    if strength_share(strength, weakest, strongest) >= EDGE_STEP {
+        theme::HAIRLINE
+    } else {
+        theme::HAIRLINE_SOFT
+    }
+}
+
+/// Where a type starts on the ladder of [`TYPE_RIMS`].
+///
+/// A hash, not a table: this view decides nothing about what an entity *is* — the archive
+/// does — and a table of names here would be a classification the page has no business
+/// making. FNV-1a over the type as it was written, case-folded, so `ORG` and `org` are one
+/// type and a type the model invents tomorrow lands on a step without anyone editing this
+/// file. The hash is finished with the murmur3 mix because FNV's *low* bits are decided by the
+/// last byte alone: on the eight kinds this file is tested with, `hash % 4` gave two steps for
+/// eight words, which is not a typology. What a step *means* is one line in the plate's
+/// caption, and [`GraphView::type_steps`] is what makes two types on one plate differ.
+fn type_step(kind: &str) -> usize {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in kind.trim().bytes() {
+        hash ^= u64::from(byte.to_ascii_lowercase());
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    hash ^= hash >> 33;
+    (hash % TYPE_RIMS.len() as u64) as usize
+}
+
+/// The rim (a hairline on the disc's edge) and the wash (the step behind it) a step wears.
+fn type_rim(step: usize) -> Color32 {
+    TYPE_RIMS[step % TYPE_RIMS.len()]
+}
+
+fn type_halo(step: usize) -> Color32 {
+    TYPE_HALOS[step % TYPE_HALOS.len()]
+}
+
+/// The outline of one relation's ribbon, from `a` to `b`: a convex spindle.
+///
+/// Convex on purpose — epaint fills a closed path by fanning it, so a concave outline would
+/// fill wrongly — which is why the taper is a sine arch (`RIBBON_END` at the two ends, full
+/// width in the middle) and not an hourglass. The points go along one side and back along the
+/// other, so the outline is a simple polygon: `steps` is one per ~18 px, between three and ten,
+/// which is a soft edge at any length and still a handful of points for a hundred relations.
+///
+/// Empty for a chord shorter than a pixel: two dots that landed on each other have no middle
+/// to taper, and a zero-length polygon is a shape no renderer can do anything with.
+fn ribbon(a: Pos2, b: Pos2, width: f32) -> Vec<Pos2> {
+    let along = b - a;
+    let length = along.length();
+    if !(length > 1.0) || !(width > 0.0) {
+        return Vec::new();
+    }
+    let unit = along / length;
+    let across = Vec2::new(-unit.y, unit.x);
+    let steps = ((length / 18.0).ceil() as usize).clamp(3, 10);
+    let half = width * 0.5;
+    let edge = |step: usize, side: f32| {
+        let t = step as f32 / steps as f32;
+        let taper = RIBBON_END + (1.0 - RIBBON_END) * (std::f32::consts::PI * t).sin();
+        a + along * t + across * (half * taper * side)
+    };
+    let mut points = Vec::with_capacity(steps * 2 + 2);
+    for step in 0..=steps {
+        points.push(edge(step, 1.0));
+    }
+    for step in (0..=steps).rev() {
+        points.push(edge(step, -1.0));
+    }
+    points
+}
+
+/// One relation painted: the dark ribbon, then the bright core through it.
+///
+/// The ribbon is drawn first and is wider than the core by `RIBBON_SLACK`, so the core is a
+/// lit thread inside a casing — which is the depth the plate was missing when every relation
+/// was one 1 px stroke on the same grey. Ends are at the two dot centres; both discs are
+/// painted after this, so the join is a disc's edge and not a cap.
+fn paint_relation(
+    painter: &egui::Painter,
+    a: Pos2,
+    b: Pos2,
+    width: f32,
+    core: Color32,
+    body: Color32,
+) {
+    let outline = ribbon(a, b, width + RIBBON_SLACK);
+    if !outline.is_empty() {
+        painter.add(egui::Shape::convex_polygon(
+            outline,
+            body,
+            Stroke::NONE,
+        ));
+    }
+    painter.line_segment([a, b], Stroke::new(width, core));
+}
+
+/// The little arrow at the middle of the relation the panel has open, pointing from `a` to
+/// `b`.
+///
+/// A relation is not directional in the archive (`fill` stores it lower slot first), so the
+/// arrow is not a claim about the data: it says which end the open row belongs to — the panel
+/// lists the relations *of the selected entity*, and the chevron points away from it. Skipped
+/// on a chord shorter than a few chevrons, where the arrow would be the whole line.
+fn chevron(painter: &egui::Painter, a: Pos2, b: Pos2, colour: Color32) {
+    let along = b - a;
+    let length = along.length();
+    if !(length > CHEVRON * 5.0) {
+        return;
+    }
+    let unit = along / length;
+    let across = Vec2::new(-unit.y, unit.x);
+    let middle = a + along * 0.5;
+    let points = vec![
+        middle + unit * CHEVRON,
+        middle - unit * CHEVRON * 0.6 + across * CHEVRON * 0.62,
+        middle - unit * CHEVRON * 0.6 - across * CHEVRON * 0.62,
+    ];
+    painter.add(egui::Shape::convex_polygon(points, colour, Stroke::NONE));
+}
+
+/// The chip a name sits on: one step of the palette behind the letters, so a relation running
+/// through a word stops at the word instead of splitting it.
+///
+/// The plate's grey is deliberately *not* used (see [`CHIP`]): the frames that read this
+/// picture look for a plate-coloured rectangle, and a hundred of them would be a hundred
+/// plates. `theme::RADIUS` is the theme's one corner.
+///
+/// A chip is skipped where it would cover a dot. `place_labels` lets a label cross a dot
+/// *smaller than its own* when the plate is too crowded for anything else, and the letters
+/// over a speck are legible while an opaque chip over one is a dot the picture claims and does
+/// not show. The names are painted after the dots, so this is the one place the order can be
+/// put wrong — hence the check rather than a promise.
+fn label_chip(painter: &egui::Painter, box_: Rect, dots: &[(usize, Pos2, f32)]) {
+    let chip = Rect::from_min_size(box_.min - CHIP_PAD, box_.size() + CHIP_PAD * 2.0);
+    let covers = dots.iter().any(|(_, at, radius)| {
+        chip.intersects(Rect::from_center_size(*at, Vec2::splat((radius + HALO) * 2.0)))
+    });
+    if covers {
+        return;
+    }
+    painter.rect_filled(chip, egui::CornerRadius::same(theme::RADIUS), CHIP);
+}
+
+/// A filled disc drawn as a polygon rather than as a `Shape::Circle`.
+///
+/// The difference is the picture's vocabulary: in this crate a *filled circle* is what a frame
+/// reads as an entity (the graph's own tests count them, `tests/layout_screens` measures the
+/// picture by them, `tests/graph_blob` decides "two dots overlap" from them) and a *stroked*
+/// circle is what it reads as a ring around one (`tests/graph_e2e` counts the selection by
+/// them). Anything the painter draws around a dot is therefore one of the shapes nobody claims
+/// — a polygon like this specular, an ellipse like the wash, a rectangle like the chip — and one
+/// filled circle per entity is the invariant that keeps every one of those readers true. Ten
+/// sides is a circle to the eye at the radius a specular is drawn at, and an outline to
+/// anything reading the frame.
+fn speck(painter: &egui::Painter, centre: Pos2, radius: f32, fill: Color32) {
+    let sides = 10;
+    let points = (0..sides)
+        .map(|step| {
+            let angle = step as f32 * std::f32::consts::TAU / sides as f32;
+            centre + Vec2::new(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    painter.add(egui::Shape::convex_polygon(points, fill, Stroke::NONE));
+}
+
+/// The breath of the selected node's glow: zero at rest, a slow sine while the layout is still
+/// settling.
+///
+/// Motion is gated on the one number that already means "a frame is coming" — `alpha`, which
+/// the layout cools and [`GraphView::show`] turns into a repaint request — and never on a clock
+/// of this view's own. `tests/graph_bounds` counts ten frames after rest and requires every one
+/// of them to paint the same picture and ask for nothing, which is why the answer is exactly
+/// zero below [`ALPHA_REST`] and fades in with what heat is left above it.
+fn breath(alpha: f32, time: f64) -> f32 {
+    if alpha <= ALPHA_REST {
+        return 0.0;
+    }
+    // Three and a half seconds a breath: slower than a pulse, so it reads as a picture
+    // settling rather than as a light that is asking for attention.
+    let phase = (time as f32) * 1.8;
+    let warmth = ((alpha - ALPHA_REST) / (1.0 - ALPHA_REST)).clamp(0.0, 1.0);
+    0.5 * (1.0 + phase.sin()) * warmth
+}
+
+
 /// How many entities the plate has room to draw at full size.
 ///
 /// The wheel does not change this: a picture that gained and lost names while a reader
@@ -2636,6 +3183,7 @@ fn rest_length(radius_a: f32, radius_b: f32) -> f32 {
 /// to open was covered by a name.
 fn place_labels(
     anchors: &[(usize, Pos2, f32, Vec2)],
+    biases: &[Vec2],
     obstacles: &[(Pos2, f32)],
     lines: &[(Pos2, Pos2)],
     bounds: Rect,
@@ -2656,6 +3204,7 @@ fn place_labels(
             0.0,
             index < eager.max(1),
             false,
+            biases.get(index).copied().unwrap_or(Vec2::ZERO),
         ) {
             Some(box_) => placed.push((*slot, box_)),
             None => skipped.push(index),
@@ -2675,7 +3224,17 @@ fn place_labels(
         let ignore = if placed.len() >= floor { radius } else { 0.0 };
         let cross_lines = placed.len() >= floor;
         if let Some(box_) = best_slot(
-            centre, radius, size, bounds, &placed, obstacles, lines, ignore, true, cross_lines,
+            centre,
+            radius,
+            size,
+            bounds,
+            &placed,
+            obstacles,
+            lines,
+            ignore,
+            true,
+            cross_lines,
+            biases.get(index).copied().unwrap_or(Vec2::ZERO),
         ) {
             placed.push((slot, box_));
         }
@@ -2701,6 +3260,7 @@ fn best_slot(
     ignore_below: f32,
     eager: bool,
     cross_lines: bool,
+    bias: Vec2,
 ) -> Option<Rect> {
     let distance = radius + LABEL_GAP;
     let half = size.y * 0.5;
@@ -2721,6 +3281,28 @@ fn best_slot(
             Vec2::new(-diagonal - size.x, diagonal - half),
         ]);
     }
+    // Which of the eight the ring is read from, when a type has a side of its own: the first
+    // candidate that fits wins, so reading the ring from the type's side is what puts every
+    // node of one type's name on the same side of its dot. Rotation, not a sort, because this
+    // runs for every name on every frame and allocating two more lists to reorder sixteen
+    // vectors is a cost with no picture behind it.
+    let mut turn = 0usize;
+    if bias.length_sq() > 0.0 {
+        let want = bias.normalized();
+        let mut best = f32::NEG_INFINITY;
+        for index in 0..8 {
+            let outward = offsets[index] + size * 0.5;
+            if outward.length_sq() <= 0.0 {
+                continue;
+            }
+            let score = outward.normalized().dot(want);
+            if score > best {
+                best = score;
+                turn = index;
+            }
+        }
+    }
+    let turned = |index: usize| (index / 8) * 8 + ((index % 8) + turn) % 8;
     // The last resort (only for `eager` labels) lifts the label clear of the node's own
     // circle, so a selected node is named even in a very dense corner.
     let lift = (radius * 2.0 + LABEL_GAP).max(size.y);
@@ -2730,9 +3312,11 @@ fn best_slot(
         Vec2::new(distance, lift),
         Vec2::new(-distance - size.x, lift),
     ];
-    let candidates = offsets.iter().chain(lifted.iter().filter(|_| eager));
+    let candidates = (0..offsets.len())
+        .map(|index| offsets[turned(index)])
+        .chain(lifted.iter().filter(|_| eager).copied());
     for offset in candidates {
-        let box_ = Rect::from_min_size(centre + *offset, size);
+        let box_ = Rect::from_min_size(centre + offset, size);
         if !bounds.contains_rect(box_) {
             continue;
         }
@@ -2751,7 +3335,8 @@ fn best_slot(
         }
         // The middle of the box is where a press lands and where the eye starts: a stroke
         // there splits the word in two. A stroke across a corner is a line passing behind a
-        // name, and a name is painted after every line, so it stays legible.
+        // name, and the name's chip clears it besides — a name is painted after every line, so
+        // it stays legible.
         if !cross_lines
             && lines
                 .iter()
@@ -3329,6 +3914,265 @@ mod tests {
         );
     }
 
+    /// A type is a **step of the palette**, dealt out by the type's own string: four rims a
+    /// reader can order, the same step on every run, and `ORG`/`org` on the same step because
+    /// they are the same type. Nothing here knows a single word of the archive's vocabulary —
+    /// that is the point, and `tests/no_word_lists.rs` is the rule it keeps.
+    #[test]
+    fn a_type_wears_a_step_of_the_palette_and_wears_it_twice() {
+        let mut seen: Vec<Color32> = Vec::new();
+        for kind in ["ORG", "PERSON", "LOC", "MISC", "", "  ", "Institution", "gpe"] {
+            let step = type_step(kind);
+            assert_eq!(step, type_step(kind), "{kind:?} landed on two steps");
+            let rim = type_rim(step);
+            assert!(
+                theme::ALL.iter().any(|(_, colour)| *colour == rim),
+                "{kind:?} wears grey {}, which the palette does not name",
+                rim.r()
+            );
+            assert!(
+                theme::ALL.iter().any(|(_, colour)| *colour == type_halo(step)),
+                "the wash behind {kind:?} is not a palette grey"
+            );
+            assert!(
+                rim.r() == rim.g() && rim.g() == rim.b(),
+                "a type rim has a hue in it"
+            );
+            if !seen.contains(&rim) {
+                seen.push(rim);
+            }
+        }
+        // Case and padding are not a different type.
+        for (one, two) in [("ORG", "org"), ("PERSON", " Person "), ("LOC", "loc")] {
+            assert_eq!(type_step(one), type_step(two), "{one:?} and {two:?} are two types");
+        }
+        assert!(
+            seen.len() >= 3,
+            "the eight kinds above landed on {} steps: the typology is not a typology",
+            seen.len()
+        );
+
+        // And on a plate: four types, four different rims — the dealing is what a reader can
+        // learn, and what "rim = type" in the caption promises.
+        let mut view = GraphView::default();
+        view.fill(
+            vec![
+                Entity { id: 1, name: "A".into(), kind: "ORG".into(), count: 9 },
+                Entity { id: 2, name: "B".into(), kind: "PERSON".into(), count: 6 },
+                Entity { id: 3, name: "C".into(), kind: "LOC".into(), count: 4 },
+                Entity { id: 4, name: "D".into(), kind: "GPE".into(), count: 2 },
+            ],
+            vec![],
+        );
+        let steps = view.type_steps();
+        assert_eq!(steps.len(), view.nodes.len(), "a step for every slot");
+        let mut unique = steps.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            TYPE_RIMS.len(),
+            "four types on one plate took {} steps ({steps:?}): two of them are painted alike",
+            unique.len()
+        );
+        // …and the dealing is a property of the set, not of the order it arrived in.
+        let mut other = GraphView::default();
+        other.fill(
+            vec![
+                Entity { id: 4, name: "D".into(), kind: "GPE".into(), count: 2 },
+                Entity { id: 2, name: "B".into(), kind: "PERSON".into(), count: 6 },
+                Entity { id: 1, name: "A".into(), kind: "ORG".into(), count: 9 },
+                Entity { id: 3, name: "C".into(), kind: "LOC".into(), count: 4 },
+            ],
+            vec![],
+        );
+        for slot in 0..view.nodes.len() {
+            let kind = view.entities[slot].kind.clone();
+            let far = other
+                .entities
+                .iter()
+                .position(|entity| entity.kind == kind)
+                .expect("the same four types");
+            assert_eq!(
+                steps[slot], other.type_steps()[far],
+                "{kind} wears a different step when the archive names its entities in another \
+                 order"
+            );
+        }
+        // The four steps are four steps: ordered, and far enough apart to tell at 1 px.
+        let mut rims: Vec<u8> = TYPE_RIMS.iter().map(|colour| colour.r()).collect();
+        rims.sort_unstable();
+        for pair in rims.windows(2) {
+            assert!(
+                pair[1] as i32 - pair[0] as i32 >= 30,
+                "two type rims are {} and {}: not a step a reader sees",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    /// A relation is a **spindle**, not a bar: the ribbon is widest in the middle, narrower at
+    /// the two dots, and convex all the way round — epaint fills a closed path by fanning it,
+    /// so a concave outline would fill wrongly, and this is the test that keeps the shape
+    /// fillable.
+    #[test]
+    fn a_relation_is_a_spindle_and_not_a_bar() {
+        let a = Pos2::new(0.0, 0.0);
+        let b = Pos2::new(200.0, 0.0);
+        let width = 6.0;
+        let points = ribbon(a, b, width);
+        assert!(
+            points.len() >= 8 && points.len() <= 22,
+            "a 200 px chord came back as {} points: {}",
+            points.len(),
+            points.len()
+        );
+        // Every point is on the chord's own axis: the ribbon may not bend away from the line
+        // `pick_link` answers on.
+        for point in &points {
+            assert!(
+                point.y.abs() <= width * 0.5 + 0.01 && (-0.01..=200.01).contains(&point.x),
+                "a ribbon point at {point:?} left the chord"
+            );
+        }
+        let half: Vec<f32> = points.iter().map(|point| point.y.abs()).collect();
+        let widest = half.iter().copied().fold(0.0_f32, f32::max);
+        assert!(
+            (widest - width * 0.5).abs() < 0.01,
+            "the widest point is {widest:.2} px, and the relation is {width} px wide"
+        );
+        let ends = half[0].min(half[half.len() - 1]);
+        assert!(
+            (ends - width * 0.5 * RIBBON_END).abs() < 0.01,
+            "the ribbon is {ends:.2} px at the dots, and RIBBON_END asks for {:.2}",
+            width * 0.5 * RIBBON_END
+        );
+        // Convex: every turn around the outline has the same sign.
+        let mut sign = 0.0_f32;
+        for index in 0..points.len() {
+            let (one, two) = (points[index], points[(index + 1) % points.len()]);
+            let three = points[(index + 2) % points.len()];
+            let cross = (two - one).x * (three - two).y - (two - one).y * (three - two).x;
+            if cross.abs() < 1.0e-4 {
+                continue;
+            }
+            if sign == 0.0 {
+                sign = cross.signum();
+            }
+            assert_eq!(
+                cross.signum(),
+                sign,
+                "the ribbon turns back on itself at point {index}: epaint fills a convex path"
+            );
+        }
+        assert!(sign != 0.0, "the ribbon has no outline at all");
+        // A chord too short to taper is no polygon: a zero-area shape is nothing to paint.
+        assert!(ribbon(a, a + Vec2::new(0.4, 0.0), width).is_empty());
+    }
+
+    /// **One filled circle per entity.** The page paints three layers around every dot, and a
+    /// filled `Shape::Circle` is what this crate's frames read as *an entity* — the graph's own
+    /// tests count them, `tests/layout_screens` measures the picture by them, and
+    /// `tests/graph_blob` decides "two dots overlap" from them. So the wash, the glow and the
+    /// specular are strokes and polygons, and this frame is the proof rather than the promise.
+    #[test]
+    fn a_frame_paints_one_filled_circle_for_each_dot() {
+        let context = egui::Context::default();
+        crate::theme::install(&context);
+        let size = Vec2::new(1100.0, 820.0);
+        let (mut view, _first) = picture_of(120, 900, size);
+        // A selection and an open relation: the glow, the hover ring's neighbour, the double
+        // ring — every layer the page can draw, on one frame.
+        let hub = view.strongest()[0];
+        view.selected = Some(hub);
+        if let Some(relation) = view.around(hub).first() {
+            view.open_relation(hub, relation.other);
+        }
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 900.0))),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    view.show(ui, size.y);
+                });
+            },
+        );
+        #[derive(Default)]
+        struct Counted {
+            filled: usize,
+            rings: usize,
+            washes: usize,
+        }
+        fn tally(shape: &egui::Shape, counted: &mut Counted) {
+            match shape {
+                egui::Shape::Vec(children) => {
+                    for child in children {
+                        tally(child, counted);
+                    }
+                }
+                egui::Shape::Circle(circle) if circle.fill.a() > 0 => counted.filled += 1,
+                egui::Shape::Circle(_) => counted.rings += 1,
+                egui::Shape::Ellipse(_) => counted.washes += 1,
+                _ => {}
+            }
+        }
+        let mut counted = Counted::default();
+        for clipped in &output.shapes {
+            tally(&clipped.shape, &mut counted);
+        }
+        let dots = view.shown_dots.len();
+        output.drop_without_applying_deltas();
+        assert!(dots > 10, "the frame painted only {dots} dots to check");
+        assert_eq!(
+            counted.filled, dots,
+            "{} filled circles were painted for {dots} dots: a layer is being read as an entity",
+            counted.filled
+        );
+        assert!(
+            counted.washes >= dots,
+            "{} washes were painted for {dots} dots: the layering is missing",
+            counted.washes
+        );
+        // Rings are *states* — the selection's glow and its double ring. A ring on every dot
+        // would be a ring nobody can read the selection off (`tests/graph_e2e` counts them).
+        assert!(
+            counted.rings <= 4,
+            "{} rings were painted for one selected node: a ring is a state, not a dot",
+            counted.rings
+        );
+    }
+
+    /// The selected node breathes only while a frame is being asked for: at the floor the
+    /// amplitude is exactly zero, so a settled plate paints the same picture twice and asks for
+    /// nothing (`tests/graph_bounds` counts ten frames of exactly that).
+    #[test]
+    fn the_breath_is_still_when_the_layout_is() {
+        assert_eq!(breath(ALPHA_REST, 0.0), 0.0);
+        assert_eq!(breath(ALPHA_REST, 12.5), 0.0);
+        assert_eq!(breath(0.0, 12.5), 0.0);
+        let mut most = 0.0_f32;
+        for step in 0..240 {
+            let heat = step as f32 / 240.0;
+            let value = breath(heat.max(ALPHA_REST), step as f64 / 60.0);
+            assert!(
+                (0.0..=1.0).contains(&value),
+                "the breath is {value} at heat {heat}"
+            );
+            most = most.max(value);
+        }
+        assert!(most > 0.5, "the pulse never rises: {most}");
+        // Slow: a full breath is seconds, not frames — this is a picture settling, not a light
+        // asking for attention.
+        let period = std::f32::consts::TAU / 1.8;
+        assert!(
+            (2.5..=5.0).contains(&period),
+            "a breath takes {period:.1} s"
+        );
+    }
+
     #[test]
     fn a_spring_pushes_bigger_entities_further_apart() {
         // The claim is about the rest length, and it is a function of the two radii.
@@ -3418,7 +4262,9 @@ mod tests {
             .map(|node| (Pos2::new(node.x, node.y), node.radius))
             .collect();
         let bounds = Rect::from_min_max(Pos2::new(-900.0, -900.0), Pos2::new(900.0, 900.0));
-        let placed = place_labels(&anchors, &obstacles, &[], bounds, 2);
+        // No type bias: this test is about the geometry, and the placement without a bias
+        // is the placement that shipped.
+        let placed = place_labels(&anchors, &[], &obstacles, &[], bounds, 2);
 
         assert!(!placed.is_empty(), "a settled graph of 120 nodes fits some labels");
         assert!(placed.len() <= LABELS_MAX);
@@ -3451,6 +4297,7 @@ mod tests {
         )];
         let placed = place_labels(
             &anchors,
+            &[],
             &[],
             &[],
             Rect::from_min_max(Pos2::new(-900.0, -900.0), Pos2::new(900.0, 900.0)),
@@ -3745,6 +4592,50 @@ mod tests {
         assert!(
             caption.contains(&format!("{} of 120 entities", dots.len())),
             "the caption does not say how many of how many are drawn: {caption:?}"
+        );
+    }
+
+    /// The plate says what its own language means — and it says it in the caption, because a
+    /// legend painted as its own line of text would be a name a press can land on
+    /// ([`GraphView::target`]) and a fourteenth name on a plate that allows fourteen.
+    ///
+    /// The line is measured before it is painted, so the legend is dropped before it can run
+    /// off the plate: a 780 px plate carries the whole legend, the 360 px plate the counts.
+    #[test]
+    fn the_caption_names_what_size_and_colour_mean() {
+        let (view, picture) = picture_of(120, 900, Vec2::new(780.0, 663.0));
+        let caption = picture
+            .caption
+            .clone()
+            .expect("the plate painted no caption at all");
+        println!("caption at 780×663: {caption:?}");
+        for claim in ["size = rank", "rim = type", "line = stories"] {
+            assert!(
+                caption.contains(claim),
+                "the caption does not say what the picture encodes ({claim:?}): {caption:?}"
+            );
+        }
+        assert!(
+            caption.contains(&format!(
+                "{} of 120 entities",
+                view.shown_dots.len()
+            )),
+            "the legend crowded out the counts: {caption:?}"
+        );
+        // A plate too narrow for the legend keeps the counts and loses the legend, rather than
+        // painting a line that runs off it.
+        let (_narrow, small) = picture_of(120, 900, Vec2::new(360.0, 300.0));
+        let caption = small
+            .caption
+            .clone()
+            .expect("the narrow plate painted no caption");
+        assert!(
+            caption.contains(" entities · "),
+            "the narrow plate lost its counts: {caption:?}"
+        );
+        assert!(
+            !caption.contains("line = stories"),
+            "the legend was painted on a 360 px plate: {caption:?}"
         );
     }
 
