@@ -611,12 +611,13 @@ fn capabilities(files: &[SourceFile]) -> Vec<Capability> {
 // The rules, as functions a plant can call too
 // ---------------------------------------------------------------------------
 
-/// Rule: the window links no workspace crate at all.
+/// Rule: the window links no workspace crate except the one reviewed exception.
 ///
-/// Empty is the whole claim and it is not a coincidence: `atlas-desktop`'s
-/// `[dependencies]` is eframe, egui, rusqlite and serde_json, so the window cannot
-/// reach a listener, a browser or a spawn boundary even if one of them is one
-/// manifest line away from another crate in this tree.
+/// The exception is `atlas-ontology` (subtracted by the caller, justified in
+/// docs/THREAT-MODEL.md §4.14); everything else is refused. The claim behind the rule:
+/// the window's own shipped tables name only crates.io packages plus that one read-path
+/// crate, so the window cannot reach a listener, a browser or a spawn boundary even if
+/// one of them is one manifest line away from another crate in this tree.
 fn window_rule(linked: &BTreeSet<String>) -> Vec<String> {
     linked
         .iter()
@@ -716,23 +717,72 @@ const LAUNCHER: &str = "atlas-launcher";
 
 #[test]
 fn the_window_links_no_workspace_crate() {
-    let (workspace, _) = workspace();
+    let (workspace, files) = workspace();
     let linked = workspace.linked(WINDOW);
+    // One workspace edge is a reviewed exception, justified in docs/THREAT-MODEL.md
+    // §4.14: `atlas-ontology`, the knowledge layer's read path. It names no shipped crate
+    // but `rusqlite` (its `atlas-store` edge is dev-only and filtered out below), opens no
+    // socket and starts no process, and its writes run only on a caller's connection
+    // inside the caller's transaction — the window's connections are `SQLITE_OPEN_READ_ONLY`
+    // with `PRAGMA query_only = ON` (data.rs and tools.rs), so the write path is inert in
+    // this binary. Every OTHER workspace crate stays refused by
+    // `window_rule` below: atlas-web binds a socket, atlas-browser starts a Chrome that
+    // writes its DevTools port, atlas-ingest reaches that browser.
+    let reviewed: BTreeSet<String> = ["atlas-ontology".to_string()].into_iter().collect();
+    let unexpected: BTreeSet<String> = linked.difference(&reviewed).cloned().collect();
     assert!(
-        linked.is_empty(),
+        unexpected.is_empty(),
         "  * {}",
-        report(&window_rule(&linked))
+        report(&window_rule(&unexpected))
     );
-    // The same claim, stated as the number: the window's reachable member set is
-    // empty, and its own manifest names exactly four crates.io packages.
-    // Sorted, and compared with a sorted list: the manifest's own order is a matter of
-    // where a line was added (the target table below `[dependencies]`, a section a reader
-    // reorders while thinking), so an order-sensitive comparison would fail for a reason
-    // that is not part of the decision this test records.
+    // The exception is pinned, not trusted. The window's shipped source never reaches
+    // the ontology's write module — no `write::` path segment anywhere (an alias like
+    // `use atlas_ontology as knowledge` still spells `knowledge::write::…`), and no
+    // import line names `atlas_ontology` together with `write` …
+    let write_calls: Vec<String> = files
+        .iter()
+        .filter(|f| f.path.starts_with("atlas-desktop/"))
+        .filter(|f| {
+            f.code.contains("write::")
+                || f.code
+                    .lines()
+                    .any(|line| line.contains("atlas_ontology") && line.contains("write"))
+        })
+        .map(|f| f.path.clone())
+        .collect();
+    assert!(
+        write_calls.is_empty(),
+        "the window calls the ontology write path, which its read-only connection \
+         refuses: {}",
+        report(&write_calls)
+    );
+    // … and the crate's own shipped tables name nothing but `rusqlite`.
+    let ontology_shipped: Vec<String> = workspace
+        .manifest("atlas-ontology")
+        .deps
+        .iter()
+        .filter(|dep| dep.section.shipped())
+        .map(|dep| dep.package.clone())
+        .collect();
+    assert_eq!(
+        ontology_shipped,
+        vec!["rusqlite".to_string()],
+        "atlas-ontology grew a shipped dependency; the §4.14 exception covers a read \
+         path over rusqlite only"
+    );
+    // The same claim, stated as the number: apart from the one reviewed workspace edge,
+    // the window's own manifest names exactly five crates.io packages. Only shipped
+    // tables count — `[dev-dependencies]` (atlas-store, for the ontology tests) is
+    // compiled into the test harness, never into the binary. Sorted, and compared with
+    // a sorted list: the manifest's own order is a matter of where a line was added
+    // (the target table below `[dependencies]`, a section a reader reorders while
+    // thinking), so an order-sensitive comparison would fail for a reason that is not
+    // part of the decision this test records.
     let mut direct: Vec<String> = workspace
         .manifest(WINDOW)
         .deps
         .iter()
+        .filter(|dep| dep.section.shipped())
         .map(|dep| dep.package.clone())
         .collect();
     direct.sort();
@@ -744,6 +794,7 @@ fn the_window_links_no_workspace_crate() {
     assert_eq!(
         direct,
         vec![
+            "atlas-ontology".to_string(),
             "eframe".to_string(),
             "egui".to_string(),
             "rusqlite".to_string(),
@@ -755,7 +806,8 @@ fn the_window_links_no_workspace_crate() {
          window reads data/atlas.db and opens no socket, so an HTTP client, a browser or \
          a listener library here is a change to the product's promise. Update this list \
          in the same commit that justifies the new dependency in docs/THREAT-MODEL.md \
-         §4.14 — and never add a workspace crate (see the test above)."
+         §4.14 — and never add a workspace crate beyond the one reviewed exception \
+         (see the test above)."
     );
 }
 

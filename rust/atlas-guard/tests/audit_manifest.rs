@@ -41,8 +41,8 @@
 //! * `the_desktop_opens_no_listener_and_starts_no_process` — a bind is the old
 //!   server back, a spawn is archive text on its way to the shell, and the one
 //!   socket the window does open is a loopback literal in one recorded file.
-//! * `atlas_desktop_is_a_member_with_pinned_dependencies` — its four pins are
-//!   declared inline, in a table the workspace rules never read.
+//! * `atlas_desktop_is_a_member_with_pinned_dependencies` — its pins are declared
+//!   inline, in tables the workspace rules never read.
 //!
 //! It reads text with `std` only: this crate has no dependencies, and a test that
 //! needed a TOML parser to prove the workspace has no dependencies would be a
@@ -89,11 +89,15 @@ fn workspace_dependencies(manifest: &str) -> Vec<(String, String)> {
 ///
 /// `table` is a parameter because there are two manifests that declare
 /// dependencies and only one of them is the workspace's: `atlas-desktop` pins its
-/// four inline (in `atlas-desktop/Cargo.toml`), so a rule that only read
+/// own inline (in `atlas-desktop/Cargo.toml`), so a rule that only read
 /// `[workspace.dependencies]` would not see the crate that draws the window at
 /// all. Same parser, same rules, one more table.
-/// Every dependency `atlas-desktop/Cargo.toml` declares: the plain `[dependencies]` table
-/// **and** each `[target.'cfg(…)'.dependencies]` one.
+/// Every dependency the `atlas-desktop` binary links: the plain `[dependencies]`
+/// table **and** each `[target.'cfg(…)'.dependencies]` one. The
+/// `[dev-dependencies]` table is deliberately not read here — those edges are
+/// compiled for `cargo test` only, never linked into the binary — and the lock
+/// comparison in `atlas_desktop_is_a_member_with_pinned_dependencies` filters the
+/// dev-only names out of the locked set before comparing.
 ///
 /// The window's dependencies are platform-conditioned now — `wry` and, as the manifest
 /// stood when this was written, `serde_json` live under a macOS/Windows cfg — and a rule
@@ -743,7 +747,7 @@ fn the_manifest_and_the_lock_name_the_same_versions() {
 ///
 /// Why this is a security list and not bookkeeping: a build script runs on the
 /// user's machine, with the user's environment, before a single line of this
-/// workspace is audited, and nothing stops it opening a socket. Thirty-one is not
+/// workspace is audited, and nothing stops it opening a socket. Fifty-three is not
 /// zero, so the answer cannot be "trust them" — it is that the set is *known*, it
 /// does not grow without a diff here, and what each one does is written down.
 ///
@@ -791,13 +795,27 @@ fn the_manifest_and_the_lock_name_the_same_versions() {
 /// every target.
 const BUILD_TIME_CRATES: &[&str] = &[
     "ahash",
+    // `android-activity` 0.6.1 — pulled by `winit` for its Android backend. Its build
+    // script compiles the bundled android-games-sdk C++ (`GameActivity.cpp` and the
+    // other game-activity sources) with `cc`, but only under the `game-activity`
+    // feature; without it the script emits nothing but `rerun-if-changed` and
+    // `check-cfg` metadata. Compiling sources that ship inside the crate: no socket,
+    // no process at run time, nothing fetched.
+    "android-activity",
     // `cookie` 0.18.2 — pulled by `wry` (the in-process web engine). Its build script
     // asks `version_check` whether this compiler knows `doc_cfg` and sets
-    // `cargo:rustc-cfg=nightly` when it does. A compiler probe: it opens no socket,
-    // starts no process and fetches nothing.
+    // `cargo:rustc-cfg=nightly` when it does. A compiler probe: `version_check` runs
+    // `rustc` once as a build-time child process to read its version; no socket,
+    // nothing fetched.
     "cookie",
     "crc32fast",
     "crossbeam-utils",
+    // `generic-array` 0.14.7 — pulled by `crypto-common`/`block-buffer`, the digest
+    // stack `wry` brings in through `sha2`. Its build script asks `version_check`
+    // whether this compiler is at least 1.41 and sets
+    // `cargo:rustc-cfg=relaxed_coherence` when it is. A compiler probe: `version_check`
+    // runs `rustc` once as a build-time child process; no socket, nothing fetched.
+    "generic-array",
     "getrandom",
     "glutin",
     "glutin-winit",
@@ -807,6 +825,21 @@ const BUILD_TIME_CRATES: &[&str] = &[
     "icu_normalizer_data",
     "khronos_api",
     "icu_properties_data",
+    // The `jni` family — pulled by `wry` and `android-activity` for Android
+    // (`jni-sys` also by `ndk`/`ndk-sys`). None of the three fetches anything:
+    // `jni` 0.22.4's build script reads the target OS and `_JNI_WINDOWS_FORCE_USE_TLS`
+    // and emits the `use_fls_attach_guard` / `use_tls_attach_guard` cfgs that select
+    // how the JVM attach guard is compiled; `jni-macros` 0.22.4's asks `rustc_version`
+    // for this compiler's version and sets `cargo:rustc-cfg=has_unsafe_attr` on 1.82+,
+    // where the `#[unsafe(no_mangle)]` syntax it generates became valid; `jni-sys`
+    // 0.3.1's emits `check-cfg` and `rerun-if-env-changed` metadata, and its `JAVA_HOME`
+    // link-search/link-lib directives exist only behind the `_JNI_SYS_TEST` env gate,
+    // which a normal build never sets. cfg selection and metadata: no socket, nothing
+    // fetched; the `jni-macros` probe runs `rustc` once as a build-time child process
+    // (`rustc_version`).
+    "jni",
+    "jni-macros",
+    "jni-sys",
     "libc",
     "libsqlite3-sys",
     "num-traits",
@@ -817,6 +850,11 @@ const BUILD_TIME_CRATES: &[&str] = &[
     // into `OUT_DIR`. Compiling a local source file: no socket, no process at run time,
     // nothing fetched.
     "objc2-exception-helper",
+    // `orbclient` 0.3.55 — pulled by `winit` (its orbital backend). Its build script
+    // emits one linker directive on macOS —
+    // `cargo:rustc-link-lib=framework=CoreHaptics` — and nothing at all on other
+    // targets. A framework link: no socket, no process, nothing fetched.
+    "orbclient",
     "parking_lot_core",
     "proc-macro2",
     "quote",
@@ -826,10 +864,35 @@ const BUILD_TIME_CRATES: &[&str] = &[
     "serde",
     "serde_core",
     "serde_json",
+    // `slotmap` 1.1.1 — pulled by `glow`, the GL bindings `eframe` renders through.
+    // Its build script asks `version_check` about this compiler (nightly? at least
+    // 1.58? at least 1.80?) and emits the `nightly` cfg and `check-cfg` metadata
+    // accordingly. Compiler probes: `version_check` runs `rustc` once as a build-time
+    // child process; no socket, nothing fetched.
+    "slotmap",
     "thiserror",
     "unicode-general-category",
     "wasm-bindgen",
     "wasm-bindgen-shared",
+    // `web_atoms` 0.3.0 — pulled by `markup5ever`, the html5ever stack `wry` brings
+    // in through `dom_query`. Its build script generates Rust source in `OUT_DIR`
+    // from data files that ship inside the crate (the local-name list, the
+    // named-entities table) via `phf_codegen` and `string_cache_codegen`. Generated
+    // text from bundled data: no socket, no process, nothing fetched.
+    "web_atoms",
+    // The `windows_*` 0.52.6 family — pulled by `windows-targets`, which `windows-sys`
+    // selects per target on the window toolkit's Windows path. Every one of these
+    // crates has the same one-line build script: it emits
+    // `cargo:rustc-link-search=native=<CARGO_MANIFEST_DIR>/lib`, pointing the linker
+    // at the target libraries that ship inside the crate. A search path for bundled
+    // files: no socket, no process, nothing fetched.
+    "windows_aarch64_gnullvm",
+    "windows_aarch64_msvc",
+    "windows_i686_gnu",
+    "windows_i686_gnullvm",
+    "windows_i686_msvc",
+    "windows_x86_64_gnu",
+    "windows_x86_64_gnullvm",
     "windows_x86_64_msvc",
     "winit",
     // `wry` 0.57.3 — the in-process system web engine (WKWebView on macOS, WebView2 on
@@ -1012,7 +1075,7 @@ fn no_shipped_file_is_named_with_a_space() {
 //    does open (the chat view talks to the local model server) is confined to one
 //    recorded file and to a literal loopback address, so no name is resolved and
 //    nothing can be addressed off this machine;
-// 4. it is a workspace member whose four pins are exact, like every other crate.
+// 4. it is a workspace member whose six pins are exact, like every other crate.
 //
 // Facts 2 and 3 are read off the shipped source with `atlas_guard::source`, the
 // same scanner `audit_binds`, `audit_logs` and `audit_downloads` use, because the
@@ -1726,7 +1789,7 @@ const INHERITED_DEFAULTS: &[(&str, &str, &str)] = &[];
 #[test]
 fn atlas_desktop_is_a_member_with_pinned_dependencies() {
     // The rules at the top of this file read `[workspace.dependencies]`, and
-    // `atlas-desktop` does not use that table: its four pins are declared inline in
+    // `atlas-desktop` does not use that table: its pins are declared inline in
     // `atlas-desktop/Cargo.toml`, where `every_dependency_is_pinned_to_an_exact_version`
     // and `no_dependency_is_declared_with_its_own_default_features` cannot see them. A
     // member whose pins live outside the audited table is a genuinely unexamined
@@ -1827,9 +1890,32 @@ fn atlas_desktop_is_a_member_with_pinned_dependencies() {
     // The lock is what a `--locked` build compiles, and it must name exactly the
     // dependencies the manifest declares. An extra name in the lock block is a
     // dependency that arrives from a table this file does not read (a
-    // `[target.'cfg(…)'.dependencies]`), i.e. one nobody audited.
+    // `[target.'cfg(…)'.dependencies]`), i.e. one nobody audited. Cargo.lock also
+    // lists a package's `[dev-dependencies]` edges beside its normal ones, but those
+    // are compiled for `cargo test` only — never linked into the binary this audit is
+    // about — so the dev-only names are read out of the manifest here and filtered
+    // out of the locked set before the two are compared like-for-like.
     let declared: std::collections::BTreeSet<String> =
         entries.iter().map(|(name, _)| name.clone()).collect();
+    // A name that also lives in a shipped table is not dev-only: Cargo.lock does not
+    // record which table an edge came from, so only a name that appears in NO shipped
+    // table (`[dependencies]`, a target table, `[build-dependencies]`) may drop out of
+    // the comparison — otherwise a build edge hidden beside a dev edge would vanish.
+    let shipped_names: std::collections::BTreeSet<String> = entries
+        .iter()
+        .map(|(name, _)| name.clone())
+        .chain(
+            table_entries(&text, "[build-dependencies]")
+                .iter()
+                .map(|(name, _)| name.clone()),
+        )
+        .collect();
+    let dev_only: std::collections::BTreeSet<String> =
+        table_entries(&text, "[dev-dependencies]")
+            .iter()
+            .map(|(name, _)| name.clone())
+            .filter(|name| !shipped_names.contains(name))
+            .collect();
     let packages = lock_package_edges(&lock_file());
     match packages.iter().find(|(name, _)| name == "atlas-desktop") {
         None => problems.push(
@@ -1838,7 +1924,17 @@ fn atlas_desktop_is_a_member_with_pinned_dependencies() {
                 .to_string(),
         ),
         Some((_, locked)) => {
-            let locked: std::collections::BTreeSet<String> = locked.iter().cloned().collect();
+            // A locked name stays in the comparison when an audited table declares it
+            // or when it is not dev-only; a name that lives only in
+            // `[dev-dependencies]` (`atlas-store`, for the ontology read tests) is a
+            // test edge, not a dependency of the binary, and drops out here.
+            let locked: std::collections::BTreeSet<String> = locked
+                .iter()
+                .filter(|name| {
+                    declared.contains(name.as_str()) || !dev_only.contains(name.as_str())
+                })
+                .cloned()
+                .collect();
             if locked != declared {
                 problems.push(format!(
                     "atlas-desktop declares {declared:?} but Cargo.lock says {locked:?}: \

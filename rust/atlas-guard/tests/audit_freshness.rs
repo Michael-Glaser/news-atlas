@@ -540,10 +540,11 @@ fn every_member_is_rust() {
     let manifest = workspace_manifest();
     let members = members(&manifest);
     // 25 members until this task removed `atlas-web`, `atlas-ui`, `atlas-browser`
-    // and `atlas-e2e` from the workspace; 21 is the list the parser must read back.
+    // and `atlas-e2e` from the workspace, and `atlas-ontology` has joined since:
+    // 22 is the list the parser must read back.
     assert_eq!(
         members.len(),
-        21,
+        22,
         "the member parser read {} members out of `members = [ … ]` — the list or the \
          cursor is wrong, and a green result below would mean nothing",
         members.len()
@@ -595,8 +596,8 @@ fn every_member_is_rust() {
     }
     // A walk that read nothing proves nothing. It counted 561 `.rs` files before this
     // task deleted four members (`atlas-web`, `atlas-ui`, `atlas-browser`,
-    // `atlas-e2e`); the 21 left hold 376, so the floor is 350 — low enough for a
-    // member to lose a file, high enough to catch a walk that stopped early.
+    // `atlas-e2e`); the 22 members now hold 386, so the floor is 350 — low enough for
+    // a member to lose a file, high enough to catch a walk that stopped early.
     assert!(
         seen_files > 350,
         "the walk read only {seen_files} files under the members' `src/` (expected hundreds)"

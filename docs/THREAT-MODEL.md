@@ -654,15 +654,28 @@ does not prove that the DOM behaves — that needs a browser, which is `atlas-e2
 ### 4.14 The native window's own surface — high — mitigated
 
 *What changed.* The face is `atlas-desktop`: one egui/eframe process, `data/atlas.db` opened
-directly, `http://127.0.0.1:<port>` for chat, and **five entries** in its manifest — `eframe`/`egui`,
-`rusqlite`, `serde_json`, and `wry` (`=0.57.3`, under
-`cfg(any(target_os = "macos", target_os = "windows"))`) for the reader's page view. No HTTP crate
+directly, `http://127.0.0.1:<port>` for chat, and **six shipped entries** in its manifest
+(plus one dev-only edge, `atlas-store`, for the ontology tests) — `eframe`/`egui`,
+`rusqlite`, `serde_json`, `wry` (`=0.57.3`, under
+`cfg(any(target_os = "macos", target_os = "windows"))`) for the reader's page view, and
+`atlas-ontology`, the one reviewed workspace edge justified below. No HTTP crate
 of ours: the one request *the app* makes is written by hand in the crate. `wry` is a reviewed
 addition with its own section, §4.19 — that is the justification
 `atlas-guard/tests/reachability.rs::the_window_links_no_workspace_crate` names when it refuses a
 dependency list it has not been told about. The question this section answers is not whether the
 window is pleasant; it is whether the face quietly became a *server* or a *writer*, which is how a
 face usually becomes a hole.
+
+`atlas-ontology` is the one workspace crate the window links, and the exception is pinned rather
+than trusted: the crate names no shipped dependency but `rusqlite` (its `atlas-store` edge is
+dev-only), opens no socket and starts no process,
+and its writes run only on a caller's connection inside the caller's transaction — the window's
+connection is `SQLITE_OPEN_READ_ONLY` with `PRAGMA query_only = ON`, so every write the path
+attempts is refused by SQLite rather than succeeding. `reachability.rs::the_window_links_no_workspace_crate`
+allows exactly this one edge, asserts the window's shipped source never reaches the write module
+(no `write::` path segment, no import naming `atlas_ontology` with `write`), and asserts the
+crate's shipped tables still name nothing but `rusqlite`; any further workspace edge fails the
+walk as before.
 
 *Controls (present and reachable).*
 
@@ -728,9 +741,9 @@ face usually becomes a hole.
    The second read is `assets.rs:156` (`std::fs::read_to_string` of `data/config.json`), and it
    takes **one field** out of that file: `llama_port`, through `assets::model_port()`
    (`src/assets.rs:139`, the parsing decision in `model_port_from` at `:150`). Chat needs it because
-   the port the model is *started on* is the launcher's to choose: this window used to compile in
-   `http://127.0.0.1:8080` while `data/config.json` says `8081`, which is a Chat page that cannot
-   answer out of the box. It is a settings file in a `0700` directory at `0600`, so the reader and
+   the port the model is *started on* is the launcher's to choose, so the window reads it from the
+   file instead of compiling one in: a compiled-in port that disagreed with the file would be a
+   Chat page that cannot answer out of the box. It is a settings file in a `0700` directory at `0600`, so the reader and
    anything running as the reader may rewrite it; what a rewritten file can do is choose *which
    port on this machine* is dialled. It cannot choose the machine: no host, no scheme and no URL
    survives the parse, because the answer is a `u16` and the host is the literal in `endpoint()`
@@ -741,7 +754,7 @@ face usually becomes a hole.
    value that is not an integer in `1..=65535` — zero included, because port 0 is "any port", not
    an address — and a file larger than `MAX_CONFIG` (`assets.rs:106`, 64 KiB). Pinned by
    `tests/model_config.rs::the_shipped_config_names_the_port_the_model_server_listens_on` (the real
-   file, `8081`, cross-checked against an independent parse of the same bytes),
+   file, cross-checked against an independent parse of the same bytes and a loopback dial),
    `::a_file_that_does_not_name_a_port_is_none` (22 non-port configs, plus a missing file, a
    directory wearing the file's name and a 128 kB file),
    `::the_boundaries_are_ports` (`1` and `65535`),

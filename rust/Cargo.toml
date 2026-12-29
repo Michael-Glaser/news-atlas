@@ -27,7 +27,7 @@
 # 3. **No `git`, no second registry, no `[patch]`/`[replace]`.** A dependency comes
 #    from crates.io at a version with a checksum in `Cargo.lock`, or it does not
 #    come at all. `audit_manifest.rs` fails on a `git+` source in the lock.
-# 4. **No build script of our own.** Seventeen crates in the resolved graph run
+# 4. **No build script of our own.** Fifty-three crates in the resolved graph run
 #    code at build time (they are listed in `atlas-guard/tests/audit_manifest.rs`,
 #    with the command that produced the list, and a test that fails when the set
 #    grows); none of them is ours, and no member may add a `build.rs` or a
