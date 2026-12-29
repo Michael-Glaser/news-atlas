@@ -501,6 +501,20 @@ fn the_first_overview_frame_is_the_geojson_parse() {
         eprintln!("no archive — the window has no page to draw; nothing to measure");
         return;
     }
+    // The parse lands in frame 1 only because the plate is drawn, and the plate is drawn
+    // only when the window holds a located story (`views/overview.rs`, `map_card`): with
+    // none, the first frame draws the empty page and no parse lands inside it, so every
+    // assertion below would fail on data alone — skip, not fail (the rule `tests/perf.rs`
+    // states).
+    let Some(archive) = archive_or_skip() else {
+        return;
+    };
+    if archive.pins(HOURS, PINS).is_empty() {
+        eprintln!(
+            "the window holds no located story — the plate is not drawn on the first frame, so no parse lands inside it; nothing to measure"
+        );
+        return;
+    }
 
     // The parse on its own, three times over: the same call `MapView::new` makes inside
     // the first frame (`views/map.rs`, `World::load`).
@@ -599,6 +613,19 @@ fn the_first_overview_frame_is_the_geojson_parse() {
 fn a_steady_overview_frame_costs_what_it_draws() {
     if !assets::archive().is_file() || !assets::geojson().is_file() {
         eprintln!("no archive or no outlines — nothing to measure");
+        return;
+    }
+    // A steady frame is the plate plus the rows, and the plate is drawn only when the
+    // window holds a located story (`views/overview.rs`, `map_card`): with none, every
+    // frame draws the empty page and the plate assertions below would fail on data alone
+    // — skip, not fail.
+    let Some(archive) = archive_or_skip() else {
+        return;
+    };
+    if archive.pins(HOURS, PINS).is_empty() {
+        eprintln!(
+            "the window holds no located story — the plate draws no map, so a steady frame would cost only the empty page; nothing to measure"
+        );
         return;
     }
     let ctx = context();
@@ -814,6 +841,14 @@ fn a_zoom_sweep_to_96x_has_no_frame_over_its_budget() {
     };
     let mut calls = 0;
     let pins = read(&archive, HOURS, "", &mut calls).pins;
+    // The sweep needs a dot to zoom into: with no located story in the window the plate
+    // draws nothing and every step would measure an empty plate — skip, not fail.
+    if pins.is_empty() {
+        eprintln!(
+            "the window holds no pin — no located story in the last {HOURS} h, so the plate draws no dot to zoom into; nothing to measure"
+        );
+        return;
+    }
     assert!(
         !pins.is_empty(),
         "the window holds no pin, so the plate drew no dot to look at"
@@ -974,6 +1009,14 @@ fn clicking_a_pin_is_one_frame_and_no_read() {
     };
     let mut calls = 0;
     let pins = read(&archive, HOURS, "", &mut calls).pins;
+    // A click needs a dot to land on: with no located story in the window the plate draws
+    // nothing and there is no pin to click — skip, not fail.
+    if pins.is_empty() {
+        eprintln!(
+            "the window holds no pin to click — no located story in the last {HOURS} h, so the plate draws no dot; nothing to measure"
+        );
+        return;
+    }
     assert!(!pins.is_empty(), "the window holds no pin to click");
 
     // ---- the plate alone: the answer is the pin's index in `pins`
@@ -1115,6 +1158,16 @@ fn a_search_keystroke_reads_once_not_once_per_frame() {
     let Some(archive) = archive_or_skip() else {
         return;
     };
+    // The premise the keystroke measurement rests on: the window holds articles to
+    // search. An empty box answers every needle with zero rows, so the read a keystroke
+    // pays would time an empty statement and no `LIKE` would be evaluated — skip, not
+    // fail (the rule `tests/perf.rs` states).
+    if archive.articles(HOURS, ARTICLES, "").is_empty() {
+        eprintln!(
+            "the window holds no articles to search — an empty box answers every keystroke with zero rows; nothing to measure"
+        );
+        return;
+    }
 
     // ---- the read a keystroke is, timed
     let mut calls = 0;

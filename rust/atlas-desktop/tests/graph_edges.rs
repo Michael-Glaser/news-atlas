@@ -70,6 +70,18 @@ fn live() -> Option<(Archive, PathBuf)> {
     }
 }
 
+/// The window's own two reads, made on their own so a test can check its data premise
+/// before `filled` runs the layout: the same `entities`/`edges` calls, the same limits.
+/// Read first because an empty window is what `filled` cannot survive — `fill` heats a
+/// new picture to alpha 1 and `tick` cools nothing without nodes, so the helper's rest
+/// assert would panic before the test reached a guard placed after it.
+fn window_reads(archive: &Archive) -> (Vec<Entity>, Vec<Edge>) {
+    let entities = archive.entities(168, 120);
+    let ids: Vec<i64> = entities.iter().map(|entity| entity.id).collect();
+    let edges = archive.edges(&ids, 900);
+    (entities, edges)
+}
+
 /// The graph the page fills: the same two reads `app::Atlas::load` makes, the same limits.
 fn filled(archive: &Archive, path: &Path) -> (GraphView, Vec<Entity>, Vec<Edge>) {
     let entities = archive.entities(168, 120);
@@ -353,6 +365,17 @@ fn slot_at(plate: Rect, view: &GraphView, at: Pos2) -> usize {
 #[test]
 fn a_node_click_selects_an_entity_that_has_relations_and_stories() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: an entity with relations and stories to click.
+    let (window_entities, window_edges) = window_reads(&archive);
+    if window_entities.is_empty() || window_edges.is_empty() {
+        eprintln!(
+            "skipped: the archive's window returned {} entities and {} relations, so no entity \
+             with relations and stories can be clicked",
+            window_entities.len(),
+            window_edges.len()
+        );
+        return;
+    }
     let (mut view, entities, edges) = filled(&archive, &path);
     assert!(
         !view.nodes.is_empty(),
@@ -466,6 +489,17 @@ fn a_node_click_selects_an_entity_that_has_relations_and_stories() {
 #[test]
 fn a_relation_row_opens_its_reason_and_a_story_row_opens_the_article() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: a relation row to open, with stories behind it.
+    let (window_entities, window_edges) = window_reads(&archive);
+    if window_entities.is_empty() || window_edges.is_empty() {
+        eprintln!(
+            "skipped: the archive's window returned {} entities and {} relations, so there is \
+             no relation row to open",
+            window_entities.len(),
+            window_edges.len()
+        );
+        return;
+    }
     let (mut view, _entities, _edges) = filled(&archive, &path);
     let mut page = Page::new(Vec2::new(1100.0, 820.0));
 
@@ -621,6 +655,17 @@ fn a_relation_row_opens_its_reason_and_a_story_row_opens_the_article() {
 #[test]
 fn a_click_on_a_relation_line_opens_the_pair_it_joins() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: a relation line joins two drawn nodes, so two entities and a relation.
+    let (window_entities, window_edges) = window_reads(&archive);
+    if window_entities.len() < 2 || window_edges.is_empty() {
+        eprintln!(
+            "skipped: the archive's window returned {} entities and {} relations, so no \
+             relation line is painted to click",
+            window_entities.len(),
+            window_edges.len()
+        );
+        return;
+    }
     let (mut view, _entities, _edges) = filled(&archive, &path);
     let mut page = Page::new(Vec2::new(1100.0, 820.0));
 
@@ -696,6 +741,19 @@ fn a_click_on_a_relation_line_opens_the_pair_it_joins() {
 #[test]
 fn a_click_on_a_name_selects_the_node_it_names() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: a named entity, so the plate paints a name that names a node.
+    let (window_entities, _window_edges) = window_reads(&archive);
+    if !window_entities
+        .iter()
+        .any(|entity| !entity.name.trim().is_empty())
+    {
+        eprintln!(
+            "skipped: the archive's window returned {} entities, none of them named, so there \
+             is no painted name to press",
+            window_entities.len()
+        );
+        return;
+    }
     let (mut view, _entities, _edges) = filled(&archive, &path);
     let mut page = Page::new(Vec2::new(1100.0, 820.0));
     let drawn = page.canvas(Vec::new(), &mut view);
@@ -837,6 +895,23 @@ fn stored(
 #[test]
 fn every_painted_line_and_every_painted_name_is_a_target() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: painted lines need two entities and a relation, painted names a named
+    // entity — the sweep measures both, so all three must be in the window.
+    let (window_entities, window_edges) = window_reads(&archive);
+    if window_entities.len() < 2
+        || window_edges.is_empty()
+        || !window_entities
+            .iter()
+            .any(|entity| !entity.name.trim().is_empty())
+    {
+        eprintln!(
+            "skipped: the archive's window returned {} entities and {} relations, so there are \
+             no painted lines and names to sweep",
+            window_entities.len(),
+            window_edges.len()
+        );
+        return;
+    }
     let (mut view, _entities, _edges) = filled(&archive, &path);
     let mut page = Page::new(Vec2::new(1100.0, 820.0));
     let mut cache: HashMap<(i64, i64), bool> = HashMap::new();

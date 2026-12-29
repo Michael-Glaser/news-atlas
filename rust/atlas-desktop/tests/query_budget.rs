@@ -837,6 +837,21 @@ fn the_budgets_bite_an_unindexed_or_unbounded_read() {
         return;
     };
 
+    // The probes need an archive big enough to bite: the unbounded read must return
+    // more rows than the list's limit, and the unindexed search enough row pairs for
+    // its quadratic cost to clear the budget. One story proves neither.
+    let held: i64 = conn
+        .query_row("SELECT count(*) FROM articles", [], |row| row.get(0))
+        .unwrap_or(0);
+    if held <= ARTICLES {
+        eprintln!(
+            "skipped: the archive holds {held} articles, not more than the list's limit \
+             of {ARTICLES} — the probes cannot demonstrate a dropped LIMIT or a lost \
+             index on an archive this size"
+        );
+        return;
+    }
+
     /// Forty titles against every body: the cost of a search no index can serve.
     const UNINDEXED: &str = "SELECT count(*) FROM (SELECT title FROM articles ORDER BY id \
          LIMIT 40) a WHERE EXISTS (SELECT 1 FROM articles b WHERE b.content LIKE \

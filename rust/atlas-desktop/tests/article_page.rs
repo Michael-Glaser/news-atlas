@@ -635,6 +635,27 @@ fn the_real_archive_answers_the_same_questions() {
     // ages out of the rail's three; the three themselves are checked by nesting
     let all = archive.articles(WIDE, ALL, "");
     assert!(!all.is_empty(), "the archive holds no story at all");
+
+    // Data premises the content assertions below need: a story about chips for the
+    // search check, and both a fetched story and a teaser for the body-origin check.
+    if archive.articles(WIDE, ALL, "chip").is_empty() {
+        eprintln!(
+            "skipped: the archive holds no story about chips — the search assertion \
+             has nothing to check"
+        );
+        return;
+    }
+    let has_fetched = all.iter().any(|story| story.full_text);
+    let has_teaser = all.iter().any(|story| !story.full_text);
+    if !has_fetched || !has_teaser {
+        eprintln!(
+            "skipped: the archive holds only {} — the body-origin assertion needs both \
+             a fetched story and a teaser",
+            if has_fetched { "fetched stories" } else { "teasers" }
+        );
+        return;
+    }
+
     let window = archive.articles(72, ALL, "");
 
     // (a) an empty box is every story in the window, and every older window is inside

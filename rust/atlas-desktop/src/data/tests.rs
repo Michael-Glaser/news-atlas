@@ -725,6 +725,14 @@ fn the_pins_are_the_groups_the_definition_names() {
         println!("skipped: {} holds no articles", path.display());
         return;
     }
+    // The comparison groups the 72 h window's stories, so the window must hold some:
+    // an archive whose newest story has aged out of the window has nothing to group.
+    if archive.articles(72, 1, "").is_empty() {
+        eprintln!(
+            "skipped: the 72 h window holds no story — there is nothing to group"
+        );
+        return;
+    }
 
     // The statement takes its window bound from the clock, so the comparison takes its
     // own from the same second: a bound that moved between the two reads would describe a

@@ -115,6 +115,18 @@ fn live() -> Option<(Archive, PathBuf)> {
     }
 }
 
+/// The window's own two reads, made on their own so a test can check its data premise
+/// before `page_of` runs the layout: the same `entities`/`edges` calls, the same limits.
+/// Read first because an empty window is what `page_of` cannot survive — `fill` heats a
+/// new picture to alpha 1 and `tick` cools nothing without nodes, so the helper's rest
+/// assert would panic before the test reached a guard placed after it.
+fn window_reads(archive: &Archive) -> (Vec<Entity>, Vec<Edge>) {
+    let entities = archive.entities(72, 120);
+    let ids: Vec<i64> = entities.iter().map(|entity| entity.id).collect();
+    let edges = archive.edges(&ids, 900);
+    (entities, edges)
+}
+
 /// The graph the page loads, at rest: the window's own reads, the layout run to the floor
 /// the page stops at.
 fn page_of(archive: &Archive, path: &Path) -> (GraphView, Vec<Entity>, Vec<Edge>) {
@@ -376,6 +388,16 @@ fn segment_distance(point: Pos2, one: Pos2, two: Pos2) -> f32 {
 #[test]
 fn the_plate_is_not_a_solid_disc() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: a nearest-neighbour gap is measured between two drawn dots.
+    let (window_entities, _window_edges) = window_reads(&archive);
+    if window_entities.len() < 2 {
+        eprintln!(
+            "skipped: the archive's window returned {} entities, fewer than the two drawn dots \
+             a nearest-neighbour gap is measured between",
+            window_entities.len()
+        );
+        return;
+    }
     let (mut view, entities, edges) = page_of(&archive, &path);
     let mut plate = Plate::new();
     let frame = plate.settle(&mut view);
@@ -450,6 +472,16 @@ fn the_plate_is_not_a_solid_disc() {
 #[test]
 fn no_two_drawn_nodes_overlap() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: an overlapping pair needs two drawn dots.
+    let (window_entities, _window_edges) = window_reads(&archive);
+    if window_entities.len() < 2 {
+        eprintln!(
+            "skipped: the archive's window returned {} entities, fewer than the two drawn dots \
+             an overlapping pair needs",
+            window_entities.len()
+        );
+        return;
+    }
     let (mut view, _entities, _edges) = page_of(&archive, &path);
     let mut plate = Plate::new();
     let frame = plate.settle(&mut view);
@@ -498,6 +530,17 @@ fn no_two_drawn_nodes_overlap() {
 #[test]
 fn the_strongest_relations_are_legible() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: heaviest relations to measure, so at least one relation in the window.
+    let (window_entities, window_edges) = window_reads(&archive);
+    if window_edges.is_empty() {
+        eprintln!(
+            "skipped: the archive's window returned {} entities and {} relations, so there are \
+             no heaviest relations to measure legibility on",
+            window_entities.len(),
+            window_edges.len()
+        );
+        return;
+    }
     let (mut view, _entities, _edges) = page_of(&archive, &path);
     let mut plate = Plate::new();
     let frame = plate.settle(&mut view);
@@ -575,6 +618,15 @@ fn the_strongest_relations_are_legible() {
 #[test]
 fn pinch_and_wheel_zoom_the_camera_and_hold_the_anchor() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: a dot to hold the pointer on as the zoom anchor.
+    let (window_entities, _window_edges) = window_reads(&archive);
+    if window_entities.is_empty() {
+        eprintln!(
+            "skipped: the archive's window returned no entities, so there is no dot to hold \
+             the zoom anchor on"
+        );
+        return;
+    }
     let (mut view, _entities, _edges) = page_of(&archive, &path);
     let mut plate = Plate::new();
     let first = plate.settle(&mut view);
@@ -644,6 +696,17 @@ fn pinch_and_wheel_zoom_the_camera_and_hold_the_anchor() {
 #[test]
 fn double_click_isolates_a_hub_and_escape_restores_the_plate() {
     let Some((archive, path)) = live() else { return };
+    // Data premise: a hub with neighbours to isolate, so at least one relation in the window.
+    let (window_entities, window_edges) = window_reads(&archive);
+    if window_edges.is_empty() {
+        eprintln!(
+            "skipped: the archive's window returned {} entities and {} relations, so there is \
+             no hub with neighbours to isolate",
+            window_entities.len(),
+            window_edges.len()
+        );
+        return;
+    }
     let (mut view, _entities, _edges) = page_of(&archive, &path);
     let mut plate = Plate::new();
     let frame = plate.settle(&mut view);

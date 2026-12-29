@@ -136,6 +136,10 @@ fn the_map_counts_every_country_a_story_names() {
     let Some(archive) = archive() else { return };
     let pins = archive.pins(HOURS, 40);
     let countries = archive.countries(HOURS, app::COUNTRY_ROWS);
+    if pins.is_empty() || countries.is_empty() {
+        eprintln!("skipped: the {HOURS}h window holds no pins and no countries — nothing to count");
+        return;
+    }
     let pairs: i64 = countries.iter().map(|(_, count)| *count).sum();
     let codes: Vec<&str> = countries.iter().map(|(iso, _)| iso.as_str()).collect();
     let places: Vec<&str> = pins.iter().map(|pin| pin.place.as_str()).collect();
@@ -461,6 +465,10 @@ fn every_ring_the_plate_paints_opens_that_country() {
     let Some(archive) = archive() else { return };
     let pins = archive.pins(HOURS, 40);
     let countries = archive.countries(HOURS, app::COUNTRY_ROWS);
+    if countries.is_empty() {
+        eprintln!("skipped: the {HOURS}h window names no country, so the plate paints no ring");
+        return;
+    }
     let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(PLATE.0, PLATE.1));
     let mut page = Page::new(PLATE.0, PLATE.1);
     let mut view = MapView::new(&atlas_desktop::assets::geojson());
@@ -565,6 +573,10 @@ fn a_press_on_a_story_dot_still_opens_its_story() {
     let Some(archive) = archive() else { return };
     let pins = archive.pins(HOURS, 40);
     let countries = archive.countries(HOURS, app::COUNTRY_ROWS);
+    if pins.is_empty() {
+        eprintln!("skipped: the {HOURS}h window draws no pin, so there is no dot to press");
+        return;
+    }
     let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(PLATE.0, PLATE.1));
     let mut page = Page::new(PLATE.0, PLATE.1);
     let mut view = MapView::new(&atlas_desktop::assets::geojson());
@@ -630,6 +642,10 @@ fn the_country_rings_keep_the_camera_and_cost_nothing_measurable() {
     let Some(archive) = archive() else { return };
     let pins = archive.pins(HOURS, 40);
     let countries = archive.countries(HOURS, app::COUNTRY_ROWS);
+    if countries.is_empty() {
+        eprintln!("skipped: the {HOURS}h window names no country, so there are no rings to measure");
+        return;
+    }
     let mut page = Page::new(PLATE.0, PLATE.1);
     let mut view = MapView::new(&atlas_desktop::assets::geojson());
     page.settle(&mut view, &pins, &countries);

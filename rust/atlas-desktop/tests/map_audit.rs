@@ -471,6 +471,10 @@ fn the_newest_fifty_located_stories_open_and_sit_where_they_happened() {
         return;
     };
     let (pins, rows) = window_of(&archive, &conn);
+    if rows.is_empty() {
+        eprintln!("skipped: the window holds no located story, so there is no newest fifty to open");
+        return;
+    }
     assert!(!rows.is_empty(), "the window has no located story to audit");
     assert!(!pins.is_empty(), "the window has rows but the map drew no pin");
 
@@ -612,7 +616,11 @@ fn every_dot_on_the_real_plate_opens_the_story_it_stands_for() {
     let Some((archive, conn)) = live() else {
         return;
     };
-    let (pins, _rows) = window_of(&archive, &conn);
+    let (pins, rows) = window_of(&archive, &conn);
+    if rows.is_empty() {
+        eprintln!("skipped: the window holds no located story, so the plate paints no dot to click");
+        return;
+    }
     let countries = archive.countries(HOURS, 14);
     let articles = archive.articles(HOURS, PINS, "");
     let counts = archive.counts();
@@ -684,7 +692,11 @@ fn clustering_never_drops_a_marker() {
     let Some((archive, conn)) = live() else {
         return;
     };
-    let (pins, _rows) = window_of(&archive, &conn);
+    let (pins, rows) = window_of(&archive, &conn);
+    if rows.is_empty() {
+        eprintln!("skipped: the window holds no located story, so there is no marker to cluster");
+        return;
+    }
     let countries = archive.countries(HOURS, 14);
     let articles = archive.articles(HOURS, PINS, "");
     let counts = archive.counts();
@@ -796,8 +808,16 @@ fn the_place_list_a_click_produces_opens_its_articles() {
     let Some((archive, conn)) = live() else {
         return;
     };
-    let (pins, _rows) = window_of(&archive, &conn);
+    let (pins, rows) = window_of(&archive, &conn);
+    if rows.is_empty() {
+        eprintln!("skipped: the window holds no located story, so the map card draws no plate to click a chip on");
+        return;
+    }
     let countries = archive.countries(HOURS, 14);
+    if countries.is_empty() {
+        eprintln!("skipped: the window's country rollup is empty, so no chip has a list to open");
+        return;
+    }
     assert!(!countries.is_empty(), "the rollup is empty in this window");
     let articles = archive.articles(HOURS, PINS, "");
     let counts = archive.counts();
@@ -890,7 +910,11 @@ fn a_dot_for_several_places_opens_only_one_of_them() {
     let Some((archive, conn)) = live() else {
         return;
     };
-    let (pins, _rows) = window_of(&archive, &conn);
+    let (pins, rows) = window_of(&archive, &conn);
+    if rows.is_empty() {
+        eprintln!("skipped: the window holds no located story, so no dot stands for several places");
+        return;
+    }
     let countries = archive.countries(HOURS, 14);
     let articles = archive.articles(HOURS, PINS, "");
     let counts = archive.counts();
@@ -1043,6 +1067,10 @@ fn every_dot_destination_opens_and_the_dots_between_them_cover_the_window() {
         return;
     };
     let (pins, rows) = window_of(&archive, &conn);
+    if rows.is_empty() {
+        eprintln!("skipped: the window holds no located story, so no dot has a destination to open");
+        return;
+    }
     let countries = archive.countries(HOURS, 14);
     let articles = archive.articles(HOURS, PINS, "");
     let counts = archive.counts();

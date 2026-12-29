@@ -761,6 +761,28 @@ fn fill_or_contain_at_the_opening_zoom() {
     let Some(pins) = shipped_pins() else {
         return;
     };
+    // The premise the comparison rests on: a located story outside the opening fill at
+    // one of the five window sizes, so fill has something to crop and the two modes do
+    // not draw the same world. Measured with this file's own plate arithmetic — the same
+    // `plate_pixel` the table below hands to `cluster`, whose off-box rule is
+    // `rect.contains` (`views/map.rs`, `cluster`) — and not with `cluster`'s answer, so
+    // a change in the view cannot flip the guard, only the archive's geography can. With
+    // no story outside any fill, the `worst.stories_off > 0` assertion below could not
+    // pass on data alone: skip, not fail (the rule `tests/perf.rs` states).
+    let any_cropped = WINDOWS.iter().any(|&(width, height)| {
+        let size = (width, height);
+        let scale = fill_scale(size);
+        let box_ = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
+        pins.iter().any(|pin| {
+            !box_.contains(plate_pixel(size, scale, Geo::new(pin.lon as f32, pin.lat as f32)))
+        })
+    });
+    if !any_cropped {
+        eprintln!(
+            "skipped: no located story falls outside the opening fill at any of the five window sizes — fill crops nothing on this archive, so the comparison would measure two identical drawings"
+        );
+        return;
+    }
     let all_stories: i64 = pins.iter().map(|pin| pin.count).sum();
     println!(
         "the shipped archive: {all_stories} stories in {} places with a coordinate",
