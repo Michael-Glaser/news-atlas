@@ -517,7 +517,10 @@ pub fn take_source(ctx: &egui::Context) -> Option<String> {
 }
 
 fn source_slot() -> egui::Id {
-    egui::Id::new("atlas-reader-source")
+    // `Id::unique` salts the source with this function's location, so the slot key is stable
+    // across frames (every call sits on this line) and globally unique — the replacement for
+    // the deprecated `Id::new`, matching the `Id::unique` keys the overview's rows already use.
+    egui::Id::unique("atlas-reader-source")
 }
 
 /// One line of "Read the source", drawn where a page already draws a story: the answer to the

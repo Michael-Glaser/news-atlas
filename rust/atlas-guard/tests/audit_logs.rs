@@ -35,7 +35,7 @@
 //! sentence about a failure is shown.
 
 use atlas_guard::source::{
-    dead_copy, find_spanned, find_wrapped, module_name_shaped, shipped_code, SourceFile,
+    dead_copy, find_wrapped, module_name_shaped, shipped_code, SourceFile,
 };
 use std::path::Path;
 

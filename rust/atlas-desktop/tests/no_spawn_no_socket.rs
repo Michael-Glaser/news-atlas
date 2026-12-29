@@ -637,7 +637,7 @@ fn the_queue_is_the_only_writer_and_the_archive_stays_read_only() {
     // The positive half of `the_window_writes_no_file_but_the_request_queue`: the forbidden
     // shapes are absent, and this asserts what is *present*, so a tree that deleted the
     // queue and one that grew a cache cannot both pass.
-    let mut codes = shipped(sources());
+    let codes = shipped(sources());
     // 1. `requests.db` is named as code in exactly one shipped file: the queue's own module.
     //    Comment lines are skipped rather than the raw text, because a doc comment naming the
     //    queue (`src/app.rs` explains why the field exists) is a *description* of the write,

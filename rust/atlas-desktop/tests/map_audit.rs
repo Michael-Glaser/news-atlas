@@ -19,17 +19,19 @@
 //!
 //! # What this file found
 //!
-//! Two doors on the Overview map do not do what the page says they do. Both are stated below
-//! as bounds and both fail on the shipped archive; both are one-file-short of a fix in files
-//! this audit does not own.
+//! Two doors on the Overview map did not do what the page says they do. Both are stated below
+//! as the findings that named them; both are now fixed and passing, and each marker is kept so
+//! the finding keeps its name and the fix keeps its proof.
 //!
-//! 1. **A dot that stands for several places is not a list.** `Cluster` carries `rep` and
+//! 1. **A dot that stands for several places is not a list.** `Cluster` carried `rep` and
 //!    counts, not its members, so the busiest merged dot of the shipped archive — 3 places,
-//!    99 stories, drawn with a ring — reports one pin and the page opens **one** story. The
-//!    other 98 are not reachable from the map at all.
-//!    [`a_dot_for_several_places_opens_only_one_of_them`] states it; the fix belongs in
-//!    `views/map.rs` (a cluster must be able to name its pins) and `views/overview.rs` (the
-//!    card must open that list).
+//!    99 stories, drawn with a ring — reported one pin and the page opened **one** story; the
+//!    other 98 were not reachable from the map at all. It is fixed: `Cluster` now carries
+//!    `members` (`views/map.rs`), and the card draws them as the place chips that each open
+//!    that place's stories (`views::overview::merged_places`).
+//!    [`a_dot_for_several_places_opens_only_one_of_them`] proves it — the dot names every
+//!    place under it, and the chips the card draws for them open between them at least the
+//!    stories the dot claims.
 //! 2. **A country chip's count and its list disagree.** The chips are the *country* rollup
 //!    (`Archive::countries`, grouped by `iso`), but the page reported a chip as a **place** and
 //!    the window opened `Archive::place_stories`, which matches the place *label*
