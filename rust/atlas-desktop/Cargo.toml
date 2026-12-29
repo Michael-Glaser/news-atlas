@@ -38,5 +38,16 @@ serde_json = { version = "=1.0.154", default-features = false, features = ["std"
 # install before the app can even build), so the Linux build keeps the text reader: a page is
 # still read, it is just not rendered by an engine. `src/webview.rs` says which of the two a
 # build is, and the page falls back to the text when no engine can be created at run time.
+# The ontology's read path: the same SELECTs the agent writes against, linked
+# with no writer (this crate never calls `atlas-ontology`'s write module, and the
+# crate pulls in no store). One rule for what a claim is, on both sides.
+atlas-ontology = { path = "../atlas-ontology" }
+
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 wry = { version = "=0.57.3", default-features = false }
+
+[dev-dependencies]
+# Tests build the real archive shape (schema, transactions, migrations) instead of
+# a second DDL copied into the test. The window itself still links no store: this
+# table is compiled for `cargo test`, never for the binary.
+atlas-store = { path = "../atlas-store" }

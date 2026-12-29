@@ -70,14 +70,23 @@ the window has done and what the last one cost.
 - **Graph** — entities and the relations the archive already holds, drawn as a force layout
   (120 nodes), with a panel that says why two entities are joined ("via Jensen Huang, TSMC")
   instead of an unexplained line.
+- **Ontology** — what the archive *believes*, not just what it mentions: the types the model
+  defined, the predicates it relates them with, and the claims filed under them, each with its
+  confidence, its status (`proposed` until the model reviews it) and, for the claim that is
+  open, the articles and sentences it rests on. It reads like every other page — the buttons
+  write an `ontology` row into `data/requests.db`, and the agent decides what to read and what
+  to assert (`rust/atlas-desktop/src/views/ontology.rs`, `rust/atlas-ontology`).
 - **Topics and monitors** — read-only lists of what you saved: a monitor is a saved query
   with its cadence, last run and hits.
 - **Chat** — a transcript and a composer, one question at a time, and the answer is a **loop**:
-  the model is given seven read-only archive tools (`search_news`, `get_article`,
-  `entity_profile`, `graph_neighbors`, `graph_path`, `timeline`, `stats`), asks for them, and
-  gets their results before it answers — up to six steps (`rust/atlas-desktop/src/tools.rs`,
-  `src/agent.rs`). The window has no HTTP client crate and no TLS: `src/http.rs` writes the
-  request line and a JSON body to `http://127.0.0.1:<port>/v1/chat/completions` with
+  the model is given thirteen tools — the seven read-only archive ones (`search_news`,
+  `get_article`, `entity_profile`, `graph_neighbors`, `graph_path`, `timeline`, `stats`), the
+  ontology's four reads (`ontology_overview`, `ontology_facts`, `ontology_query`,
+  `ontology_path`) and two that queue a request (`add_topic`, `ontology_deepen`) — asks for
+  them, and gets their results before it answers, up to six steps
+  (`rust/atlas-desktop/src/tools.rs`, `src/agent.rs`). The window has no HTTP client crate and
+  no TLS: `src/http.rs` writes the request line and a JSON body to
+  `http://127.0.0.1:<port>/v1/chat/completions` with
   `stream: true` and parses the SSE frames as they arrive, no redirect, and `endpoint` refuses
   anything that is not an `http://` address with a `127.0.0.1` literal (not even `localhost` is
   resolved). The model thinks before it answers — `enable_thinking` defaults to true and the
@@ -86,9 +95,19 @@ the window has done and what the last one cost.
   the window keeps painting; if the model server is not running, the reply says so and names the
   start script. The model server itself is never started by the window — see "Run it".
 
+**A conversation that outgrows the window is folded, not cut.** Before each request the loop
+estimates the whole call — system prompt, tool schemas, messages, four bytes per token — and at
+70 % of the model's window (`meta model_context`, 32 768 when the archive names none) it has the
+model write a handover of the older turns (no tools, 1 500 characters at most), keeps the newest
+four messages word for word, says so on the page, and sends the summary at the head of the next
+request as memory rather than instructions. A summarizer that does not answer costs the summary
+and not the turn: the oldest turns are dropped and the page says that instead. No timer and no
+background job — the fold happens inside a turn, before a request
+(`rust/atlas-desktop/src/agent.rs`, `views/chat.rs`).
+
 Threads and the timeline are in the archive; the window does not draw them yet. The JSON API
 that once answered `/api/threads` and `/api/timeline` went with the web frontend: `atlas-web`
-and `atlas-e2e` are not in this workspace any more (`ls rust` lists twenty-one crates, none of
+and `atlas-e2e` are not in this workspace any more (`ls rust` lists twenty-two crates, none of
 them a listener), so nothing in the tree serves those routes.
 
 ## The promises
@@ -487,8 +506,8 @@ those routes answered rather than a description of something that runs.
 | `models/`, `bin/` | the model file and the model server you provisioned |
 | `public/vendor/` | the Natural Earth outlines the window's map draws; the only file tree left under `public/` |
 | `public/ui/`, `public/index.html`, `public/style.css` | **deleted with the web frontend** (`ls public` → `vendor`). Nothing in the product loads them, and `rust/build-ui.sh` and `atlas-ui-tiles` went with them |
-| `rust/atlas-desktop/` | the window: `src/lib.rs` (the fifteen modules), `src/main.rs` (the binary — a viewport and `run_native`, nothing else), `app.rs` (rail, pages, status row), `views/` (one page each), `data.rs` (the read-only queries), `geo.rs`/`gesture.rs` (the map's projection and gesture arithmetic), `tools.rs` (the seven archive tools and the prompt that teaches them), `agent.rs` (the loop, `MAX_STEPS = 6`), `requests.rs` (the one write: `data/requests.db`), `theme.rs` (the palette and the type ladder), `logo.rs` (the mark), `link.rs` (the one gate on a stored address), `http.rs` (the one socket), `setup.rs` (the installer's progress report, read only); `tests/` links the library |
-| `rust/` | the workspace: 21 crates (including `atlas-desktop` and the install-side `atlas-setup`; no `atlas-web`, `atlas-ui`, `atlas-browser` or `atlas-e2e` any more), `Cargo.toml`, `build.sh` |
+| `rust/atlas-desktop/` | the window: `src/lib.rs` (the fifteen modules), `src/main.rs` (the binary — a viewport and `run_native`, nothing else), `app.rs` (rail, pages, status row), `views/` (one page each), `data.rs` (the read-only queries), `geo.rs`/`gesture.rs` (the map's projection and gesture arithmetic), `tools.rs` (the archive's read tools, the ontology's, and the prompt that teaches them), `agent.rs` (the loop, `MAX_STEPS = 6`, and the fold when a conversation outgrows the window), `requests.rs` (the one write: `data/requests.db`), `theme.rs` (the palette and the type ladder), `logo.rs` (the mark), `link.rs` (the one gate on a stored address), `http.rs` (the one socket), `setup.rs` (the installer's progress report, read only); `tests/` links the library |
+| `rust/` | the workspace: 22 crates (including `atlas-desktop`, the knowledge layer's `atlas-ontology` and the install-side `atlas-setup`; no `atlas-web`, `atlas-ui`, `atlas-browser` or `atlas-e2e` any more), `Cargo.toml`, `build.sh` |
 | `docs/` | the rest of the documentation, indexed in `docs/README.md` |
 
 The archive in this checkout holds **1 439 articles**, 273 of them flagged relevant (268 of those
@@ -508,10 +527,10 @@ research pass runs, which is why the date of the newest row is quoted with them.
   happened, with the model's summary and tags beside it.
 - The window does not write the archive. It cannot collect, classify or prune: it opens
   `data/atlas.db` read-only, so nothing you click can change a story. Its one writable file is
-  `data/requests.db` — a row asking for a research pass, a monitor run, a topic, or an enrichment,
-  plus the one acceptance row for the licence screen — and the process that acts on those rows is
-  the agent `atlas start` runs. Collecting happens there; `atlas start` is also what starts the
-  model server and the window.
+  `data/requests.db` — a row asking for a research pass, a monitor run, a topic, an enrichment or
+  an ontology pass, plus the one acceptance row for the licence screen — and the process that
+  acts on those rows is the agent `atlas start` runs. Collecting happens there; `atlas start` is
+  also what starts the model server and the window.
 
 ## Documentation
 

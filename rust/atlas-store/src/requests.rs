@@ -78,13 +78,14 @@ pub const INDEX: &str = "CREATE INDEX IF NOT EXISTS requests_open ON requests \
 /// one of [`crate::briefings::SCOPES`], the key is that scope's address (`""` for the
 /// window) and `why` is the sentence the agent puts in its log. The row the run writes is
 /// [`crate::briefings::Briefing`].
-pub const KINDS: [&str; 6] = [
+pub const KINDS: [&str; 7] = [
     "research",
     "monitor_run",
     "topic_add",
     "enrich",
     "settings_set",
     "brief",
+    "ontology",
 ];
 
 /// Largest payload the queue stores. A request is a click's worth of context — a
@@ -517,8 +518,8 @@ mod tests {
     /// the serve loop and a name to the window's own copy of this list
     /// (`atlas-desktop/src/requests.rs`), so the number only moves when all three do.
     #[test]
-    fn the_closed_set_is_six_operations() {
-        assert_eq!(KINDS.len(), 6, "the closed set changed shape: {KINDS:?}");
+    fn the_closed_set_is_seven_operations() {
+        assert_eq!(KINDS.len(), 7, "the closed set changed shape: {KINDS:?}");
         assert_eq!(
             KINDS,
             [
@@ -527,7 +528,8 @@ mod tests {
                 "topic_add",
                 "enrich",
                 "settings_set",
-                "brief"
+                "brief",
+                "ontology"
             ],
             "a kind was renamed or reordered - every dispatcher reads these names"
         );

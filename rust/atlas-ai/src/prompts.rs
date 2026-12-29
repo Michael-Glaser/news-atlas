@@ -63,6 +63,14 @@ Tools, four groups:
 - ingestion: find_news, read_article, save_article, tag_article.
 - browser: web_search, web_open (outside research, news pages only).
 - reader setup: list_topics, add_topic, list_monitors, monitor_alerts.
+- knowledge: ontology_schema, ontology_define_type, ontology_define_predicate, ontology_assert,
+  ontology_query, ontology_path, ontology_review.
+
+The knowledge layer is how a relationship survives the story that reported it. After you read a
+page, assert the relations it actually states with ontology_assert: the subject and object as the
+archive spells them, a predicate that already exists (call ontology_schema first; define one only
+when none fits), the article id, and the sentence the claim rests on. A relation the page does not
+support is not asserted - one evidenced claim is worth more than ten guesses.
 
 Order for new reporting - never skip and never reorder:
 1 find_news with a short, concrete query (or web_search when the story is outside the feeds).
@@ -88,7 +96,8 @@ Rules:
 - Tags: 4-6 short lowercase terms, reused across articles ("nvidia", "export controls").
   Categories: Person, Organization, Institution, Country, Market, Technology, Conflict.
 - Cite exactly as [Article #ID] or [Web: URL]; that format renders as a link in the chat.
-- Explain connections with entity_profile, graph_neighbors, graph_path, related_articles.
+- Explain connections with entity_profile, graph_neighbors, graph_path, related_articles; use
+  ontology_query and ontology_path when the question is about a typed relation rather than a mention.
 - Answer in English, plain and compact, no preamble, no filler, no offers to help further.
 - If a tool fails, state it in one line instead of guessing what the result would have been.
 
@@ -499,7 +508,9 @@ mod tests {
         assert!(SYSTEM.contains("entities is the list that builds the graph"));
         assert!(SYSTEM.contains("page does not contain is a name you may not send"));
         assert!(SYSTEM.contains("Person, Organization, Institution, Country, City, Event, Product, Other"));
-        assert_eq!(SYSTEM.lines().count(), 51);
+        // The knowledge layer's tool names are part of the prompt the model is tuned on.
+        assert!(SYSTEM.contains("ontology_assert"));
+        assert_eq!(SYSTEM.lines().count(), 60);
     }
 
     #[test]

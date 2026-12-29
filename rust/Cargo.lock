@@ -111,6 +111,8 @@ dependencies = [
 name = "atlas-desktop"
 version = "0.1.0"
 dependencies = [
+ "atlas-ontology",
+ "atlas-store",
  "eframe",
  "egui",
  "rusqlite",
@@ -145,6 +147,7 @@ dependencies = [
  "atlas-guard",
  "atlas-lib",
  "atlas-net",
+ "atlas-ontology",
  "atlas-places",
  "atlas-platform",
  "atlas-store",
@@ -210,6 +213,14 @@ dependencies = [
  "serde_json",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "atlas-ontology"
+version = "0.1.0"
+dependencies = [
+ "atlas-store",
+ "rusqlite",
 ]
 
 [[package]]

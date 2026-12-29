@@ -463,6 +463,10 @@ fn an_idle_window_never_asks_to_be_called_back_faster_than_a_frame() {
             // on this fixture, twenty frames: `[0ns × 13, MAX, MAX, …]`. So the page is
             // held to the rule the whole run is held to (nothing immediate once the fade
             // is behind it) and to rest for good after it, which is what "static" means.
+            Page::Ontology => assert!(
+                delays[16..].iter().all(|delay| *delay == Duration::MAX),
+                "the Ontology page asked for a frame with nothing to animate: {delays:?}"
+            ),
             Page::Settings => assert!(
                 delays[16..].iter().all(|delay| *delay == Duration::MAX),
                 "the Settings page asked for a frame with nothing to animate: {delays:?}"
@@ -559,9 +563,12 @@ fn the_window_links_no_http_client_and_no_downloader() {
             names.push(name.trim().to_string());
         }
     }
+    // `atlas-ontology` is this workspace's own read layer: it links `rusqlite` (the
+    // crate already here) and no store, no client and no downloader, so it adds a
+    // vocabulary to the window without adding a way out of it.
     assert_eq!(
         names,
-        vec!["eframe", "egui", "rusqlite", "serde_json"],
+        vec!["eframe", "egui", "rusqlite", "serde_json", "atlas-ontology"],
         "the window's dependencies changed; a download path would start here"
     );
     for client in ["ureq", "reqwest", "isahc", "hyper", "curl", "atlas-setup", "atlas_setup"] {

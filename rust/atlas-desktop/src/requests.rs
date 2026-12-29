@@ -57,14 +57,16 @@ use rusqlite::{Connection, OpenFlags};
 /// has (the agent's own richest, slowest path); `settings_set` — write one setting the
 /// reader changed; `brief` — write the model's prepared summary of one scope
 /// (`views::brief`, `{"scope","key","hours","why"}`), because the window cannot write the
-/// archive and a page that has nothing to show must be able to ask.
-pub const KINDS: [&str; 6] = [
+/// archive and a page that has nothing to show must be able to ask. `ontology` — read a
+/// subject and file typed claims with evidence (`views::ontology`), or review one claim.
+pub const KINDS: [&str; 7] = [
     "research",
     "monitor_run",
     "topic_add",
     "enrich",
     "settings_set",
     "brief",
+    "ontology",
 ];
 
 /// The table, exactly as `atlas_store::requests` creates it.
@@ -160,6 +162,23 @@ pub fn monitor_run_payload(id: i64, reason: &str) -> String {
 /// it would be the window writing words nobody said.
 pub fn topic_add_payload(name: &str, query: &str) -> String {
     serde_json::json!({ "name": name, "query": query }).to_string()
+}
+
+/// `ontology`: one task for the model on the knowledge layer.
+///
+/// `task` is `build` (start from the archive's own types), `extend` (read around a
+/// subject) or `review` (decide one claim). The window names the subject and the claim;
+/// what to read, which predicate fits and what to assert is the model's decision, made
+/// in the agent's own bounded turn. `why` is the reader's sentence, carried so the
+/// agent's log says what was asked rather than only what it did.
+pub fn ontology_payload(task: &str, subject: &str, claim: i64, why: &str) -> String {
+    serde_json::json!({
+        "task": task,
+        "subject": subject.trim(),
+        "claim_id": claim,
+        "why": why,
+    })
+    .to_string()
 }
 
 /// `settings_set`: the settings the reader changed, and why, in one sentence.

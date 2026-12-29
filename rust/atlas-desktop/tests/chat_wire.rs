@@ -1178,10 +1178,101 @@ fn turned(
                 seen.push(Seen::Said(text))
             }
             atlas_desktop::agent::Event::Tool(line) => seen.push(Seen::Tool(line)),
+            // A turn this test asks is short: folding is a decision about a window, and
+            // this one is not near it. The events are ignored rather than matched so a
+            // loop that started compacting would show up as the answer's own shape.
+            atlas_desktop::agent::Event::Compacting { .. }
+            | atlas_desktop::agent::Event::Compacted { .. } => {}
             atlas_desktop::agent::Event::Done(result) => outcome = Some(result),
         },
     );
     (seen, outcome.expect("the loop always ends the turn"))
+}
+
+/// A conversation that no longer fits the window is folded before the question is asked,
+/// and the handover travels in the next request.
+///
+/// The server is scripted twice: the first connection is the summarizer (no tools), the
+/// second is the turn that answers. The assertion on the bodies is what makes this a
+/// compaction test rather than a two-request test: request 0 must carry the history and no
+/// menu, request 1 must carry the summary and the menu.
+#[test]
+fn a_conversation_that_outgrows_the_window_is_folded_into_a_summary() {
+    let archive = TempArchive::new("compact");
+    let server = Server::start(Behaviour::Steps(vec![
+        Script::new(vec![said("HANDOVER: the reader asked about chips and China."), finished("stop")]),
+        Script::new(vec![said("The archive says the two are connected."), finished("stop")]),
+    ]));
+    // Ten turns of 3 000 characters: ~7 500 estimated tokens, far past 70 % of 8 192.
+    let mut turns: Vec<http::Message> = Vec::new();
+    for index in 0..10 {
+        let body = format!("turn {index} {}", "x".repeat(2_990));
+        if index % 2 == 0 {
+            turns.push(http::Message::user(body));
+        } else {
+            turns.push(http::Message::assistant(body));
+        }
+    }
+    let mut events: Vec<String> = Vec::new();
+    let mut outcome = None;
+    atlas_desktop::agent::run_with_context(
+        &archive.path,
+        &server.url(),
+        atlas_desktop::tools::SYSTEM,
+        turns,
+        http::Budget::SHIPPED,
+        8_192,
+        &mut |event| match event {
+            atlas_desktop::agent::Event::Compacting { folded } => {
+                events.push(format!("compacting {folded}"));
+            }
+            atlas_desktop::agent::Event::Compacted { summary, folded, kept } => {
+                events.push(format!("compacted {folded}/{kept}:{}", summary.len()));
+            }
+            atlas_desktop::agent::Event::Delta(_) => {}
+            atlas_desktop::agent::Event::Tool(_) => {}
+            atlas_desktop::agent::Event::Done(result) => outcome = Some(result),
+        },
+    );
+
+    assert_eq!(server.requests(), 2, "one summarizer call, one answer");
+    let summary_body: serde_json::Value =
+        serde_json::from_str(&server.body_at(0)).expect("the summarizer body is JSON");
+    assert!(
+        summary_body.get("tools").is_none(),
+        "the summarizer was offered tools: {:?}",
+        summary_body
+    );
+    let answer_body: serde_json::Value =
+        serde_json::from_str(&server.body_at(1)).expect("the answer body is JSON");
+    let messages = answer_body["messages"].as_array().expect("messages");
+    let joined: String = messages
+        .iter()
+        .filter_map(|message| message["content"].as_str())
+        .collect::<Vec<&str>>()
+        .join("\n");
+    assert!(
+        joined.contains("HANDOVER: the reader asked about chips and China."),
+        "the handover did not travel: {joined}"
+    );
+    assert!(
+        joined.contains("<<< archive data"),
+        "the handover is not fenced as memory: {joined}"
+    );
+    assert!(
+        answer_body.get("tools").is_some(),
+        "the answer turn lost its menu"
+    );
+    assert!(
+        events.iter().any(|event| event.starts_with("compacting ")),
+        "the page was not told the fold started: {events:?}"
+    );
+    assert!(
+        events.iter().any(|event| event.starts_with("compacted ")),
+        "the page was not told the fold finished: {events:?}"
+    );
+    let reply = outcome.expect("the turn ends").expect("an answer");
+    assert_eq!(reply.answer, "The archive says the two are connected.");
 }
 
 /// The point of the loop: the model asks for a tool, the window runs it against the
@@ -1434,6 +1525,8 @@ fn the_live_model_calls_a_tool_and_answers_with_what_it_got() {
                 println!("LIVE tool after {:?}: {line}", started.elapsed());
                 tools_run.push(line);
             }
+            atlas_desktop::agent::Event::Compacting { .. }
+            | atlas_desktop::agent::Event::Compacted { .. } => {}
             atlas_desktop::agent::Event::Done(result) => outcome = Some(result),
         },
     );

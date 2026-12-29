@@ -168,6 +168,8 @@ pub struct Acted {
     pub ms: u64,
     /// Articles stored.
     pub stored: usize,
+    /// Claims the knowledge layer gained (an `ontology` request only).
+    pub claims: usize,
     /// Alerts raised (a monitor run only).
     pub alerts: usize,
     /// The monitor a run was about, when it was about one.
@@ -620,6 +622,7 @@ impl<'a> Serve<'a> {
                 tool: report.research.tool.clone(),
                 ms: started.elapsed().as_millis() as u64,
                 stored: report.research.stored,
+                claims: 0,
                 alerts: report.new_alerts(),
                 monitor: Some(monitor_id),
                 error: report.error.clone(),
@@ -653,6 +656,23 @@ impl<'a> Serve<'a> {
                     .map(|id| self.monitor_label(id))
                     .unwrap_or_default();
                 (label, "researching topic".to_string(), MAX_STEPS)
+            }
+            "ontology" => {
+                let subject = payload
+                    .get("subject")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let task = payload
+                    .get("task")
+                    .and_then(Value::as_str)
+                    .unwrap_or("build");
+                let label = if subject.is_empty() {
+                    format!("ontology: {task}")
+                } else {
+                    subject
+                };
+                (label, "reading the knowledge layer".to_string(), 10)
             }
             "brief" => {
                 let scope = payload
@@ -784,6 +804,29 @@ impl<'a> Serve<'a> {
                 let acted = Acted {
                     tool: outcome.last_tool().map(str::to_string),
                     stored: outcome.stored.len(),
+                    error: outcome.error.clone(),
+                    ..Acted::default()
+                };
+                (request.kind.clone(), acted)
+            }
+            "ontology" => {
+                let task = payload
+                    .get("task")
+                    .and_then(Value::as_str)
+                    .unwrap_or("build");
+                let subject = payload
+                    .get("subject")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let claim = payload
+                    .get("claim_id")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let why = payload.get("why").and_then(Value::as_str).unwrap_or("");
+                let outcome = self.native.research.knowledge(task, subject, claim, why);
+                let acted = Acted {
+                    tool: outcome.last_tool().map(str::to_string),
+                    claims: outcome.claims,
                     error: outcome.error.clone(),
                     ..Acted::default()
                 };
@@ -1081,6 +1124,9 @@ fn line(kind: &str, id: Option<i64>, acted: &Acted) -> Value {
     });
     if let Some(monitor) = acted.monitor {
         line["monitor"] = json!(monitor);
+    }
+    if acted.claims > 0 {
+        line["claims"] = json!(acted.claims);
     }
     if acted.alerts > 0 {
         line["alerts"] = json!(acted.alerts);

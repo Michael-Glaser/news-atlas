@@ -107,6 +107,9 @@ fn ceiling(page: Page) -> usize {
         // and the sentence; the ceiling is the same snapshot budget the text pages get.
         Page::Reader => 200,
         Page::Graph => 200,
+        // Three columns: the vocabulary, the claims list, one open claim. The working
+        // set is 160 claims, but only the rows inside the viewport are painted.
+        Page::Ontology => 400,
         Page::Topics => 200,
         Page::Monitors => 200,
         Page::Chat => 150,
@@ -125,6 +128,7 @@ fn floor_of_shapes(page: Page) -> usize {
         // One sentence, its toolbar and the rail: measured 24 shapes with no story open.
         Page::Reader => 10,
         Page::Graph => 20,
+        Page::Ontology => 20,
         Page::Topics => 25,
         Page::Monitors => 25,
         Page::Chat => 20,
@@ -155,19 +159,20 @@ fn floor_of_shapes(page: Page) -> usize {
 fn controls_needed(page: Page, rail: f32) -> usize {
     let folded = rail < 100.0;
     let (open, folded_count) = match page {
-        Page::Overview => (39, 32),
-        Page::Articles => (44, 38),
+        Page::Overview => (40, 33),
+        Page::Articles => (45, 39),
         // The rail's eight rows and the window buttons, and on the page itself nothing but
         // the sentence: the Reader's controls are the engine's own toolbar, which is drawn
         // only once a story is open (this pass opens none).
-        Page::Reader => (13, 10),
-        Page::Graph => (23, 16),
-        Page::Topics => (25, 18),
-        Page::Monitors => (24, 17),
-        Page::Chat => (25, 18),
+        Page::Reader => (14, 11),
+        Page::Graph => (24, 17),
+        Page::Ontology => (24, 17),
+        Page::Topics => (26, 19),
+        Page::Monitors => (25, 18),
+        Page::Chat => (26, 19),
         // The rail (six rows then, seven now) plus the page's own fields and buttons; a
         // folded rail keeps only the marks.
-        Page::Settings => (20, 14),
+        Page::Settings => (21, 15),
     };
     if folded {
         folded_count

@@ -42,6 +42,9 @@ atlas-store = { path = "../atlas-store" }
 atlas-net = { path = "../atlas-net" }
 atlas-ai = { path = "../atlas-ai" }
 atlas-graph = { path = "../atlas-graph" }
+# The typed knowledge layer: the handlers below call its write functions inside the
+# store's transaction; the specs are `atlas-ai`'s, so the model reads one contract.
+atlas-ontology = { path = "../atlas-ontology" }
 atlas-lib = { path = "../atlas-lib" }
 # Platform answers: the `.exe` suffix, an executable file's verdict, and the
 # curated environment every child process starts with.

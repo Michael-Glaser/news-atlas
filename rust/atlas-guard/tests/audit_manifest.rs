@@ -1762,6 +1762,21 @@ fn atlas_desktop_is_a_member_with_pinned_dependencies() {
     );
     let mut problems: Vec<String> = Vec::new();
     for (name, value) in &entries {
+        // A path to another member is the workspace's own code, not a dependency
+        // nobody audited: `atlas-ontology` is in `members`, its one external crate is
+        // the `rusqlite` this crate already links, and `atlas-ontology/Cargo.toml`
+        // takes it from the workspace table. Everything else must still come from
+        // crates.io at an exact version.
+        if member_names.iter().any(|member| member == name) {
+            for forbidden in ["git =", "registry =", "branch =", "rev =", "tag ="] {
+                if value.contains(forbidden) {
+                    problems.push(format!(
+                        "{name} is a workspace member but names `{forbidden}`"
+                    ));
+                }
+            }
+            continue;
+        }
         match declared_version(value) {
             // `=1.2.3` is exact. Anything else is a range cargo may walk without
             // anyone editing this file, i.e. an SBOM change and a silent rebuild.

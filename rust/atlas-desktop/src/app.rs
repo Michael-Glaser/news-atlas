@@ -47,6 +47,8 @@ pub enum Page {
     /// the page's words, said to be exactly that.
     Reader,
     Graph,
+    /// What the archive knows, as typed claims with evidence.
+    Ontology,
     Topics,
     Monitors,
     Chat,
@@ -61,6 +63,7 @@ impl Page {
             Page::Articles => "Articles",
             Page::Reader => "Reader",
             Page::Graph => "Graph",
+            Page::Ontology => "Ontology",
             Page::Topics => "Topics",
             Page::Monitors => "Monitors",
             Page::Chat => "Chat",
@@ -78,6 +81,8 @@ impl Page {
             Page::Articles => "A",
             Page::Reader => "R",
             Page::Graph => "G",
+            // `Y`, not the initial: `O` already names Overview on a folded rail.
+            Page::Ontology => "Y",
             Page::Topics => "T",
             Page::Monitors => "M",
             Page::Chat => "C",
@@ -104,11 +109,12 @@ struct Origin {
 
 /// Every page, in the order the rail draws them. Public so a test can walk the rail
 /// headlessly instead of listing six names and going stale when a seventh arrives.
-pub const PAGES: [Page; 8] = [
+pub const PAGES: [Page; 9] = [
     Page::Overview,
     Page::Articles,
     Page::Reader,
     Page::Graph,
+    Page::Ontology,
     Page::Topics,
     Page::Monitors,
     Page::Chat,
@@ -410,6 +416,8 @@ pub struct Atlas {
     monitor_open: Option<i64>,
     monitor_stories: Vec<crate::data::Article>,
     graph: GraphView,
+    /// The vocabulary and the claims, read with the rest of the snapshot.
+    ontology: crate::views::ontology::OntologyView,
     /// Where the reader came from, when this page is a story opened from another one.
     ///
     /// A reader who clicks a story in the Graph must be able to come back to the Graph —
@@ -575,6 +583,7 @@ impl Atlas {
             monitor_open: None,
             monitor_stories: Vec::new(),
             graph: GraphView::default().with_archive(path),
+            ontology: crate::views::ontology::OntologyView::default(),
             origin: None,
             reveal: None,
             reader_story: None,
@@ -714,6 +723,15 @@ impl Atlas {
             self.read_spent = started.elapsed();
             return;
         };
+        // The model's window, mirrored by the agent. The chat loop folds the oldest
+        // turns when the request would no longer fit it; a window it cannot see is a
+        // conversation it can only truncate blindly.
+        self.chat.set_context(
+            archive
+                .meta("model_context")
+                .and_then(|text| text.trim().parse::<usize>().ok())
+                .unwrap_or(crate::agent::DEFAULT_CONTEXT),
+        );
         let pins = archive.pins(wanted.hours, 400);
         // A rollup row narrows the list through **the grouping that counted it**: a country
         // chip is `Archive::countries`' count, so it opens `Archive::country_stories`
@@ -804,6 +822,9 @@ impl Atlas {
         );
         self.topics = archive.topics();
         self.monitors = archive.monitors();
+        // The knowledge layer, read with the rest: 160 claims and the vocabulary are
+        // the page's working set, and the page filters them in memory.
+        self.ontology.fill(archive.knowledge());
         // The open rows' stories, read once per demand. The page does not enter this: the
         // list belongs to the row, and the row belongs to the demand ([`Demand::topic`] /
         // [`Demand::monitor`]) whether or not its page is the one on screen. A topic with no
@@ -1368,6 +1389,7 @@ impl Atlas {
                         self.open_story(opened);
                     }
                     Page::Graph => self.graph_page(ui),
+                    Page::Ontology => self.ontology_page(ui),
                     Page::Reader => self.reader_page(ui),
                     Page::Topics => {
                         let stories = crate::views::topics::Stories {
@@ -1923,6 +1945,25 @@ impl Atlas {
     /// This page is deliberately **not** inside a [`egui::ScrollArea`]: the plate reads the
     /// wheel to zoom (`graph.rs` `smooth_scroll_delta`), and a scroll area around it would
     /// move the canvas while the reader zoomed.
+    /// The knowledge page: the vocabulary, the claims and the one claim open.
+    ///
+    /// The read that fills it is part of [`Atlas::reload`]; a claim's evidence is read
+    /// on the click that opens it (one row, not 160). The page's only side effect is a
+    /// request row: it names a subject and a task, and the agent's model decides what
+    /// to read and what to assert.
+    fn ontology_page(&mut self, ui: &mut egui::Ui) {
+        let queue = self.queue.clone();
+        let opened = match self.archive.as_ref() {
+            Some(archive) => self.ontology.show(ui, archive, &queue),
+            None => {
+                ui.label(theme::page_title("Ontology"));
+                ui.label(theme::dim(&self.problem));
+                None
+            }
+        };
+        self.open_story(opened);
+    }
+
     fn graph_page(&mut self, ui: &mut egui::Ui) {
         ui.label(theme::page_title("Graph"));
         ui.label(theme::dim(&format!(
@@ -2223,9 +2264,10 @@ mod tests {
         // `PAGES` (or listing it twice) cannot pass unnoticed. Eight since `Reader` joined
         // (`Page::Reader`, the story's own page in the window's engine); the rest of this test
         // is what proves the list is complete and worded as the rail needs it.
-        assert_eq!(PAGES.len(), 8);
+        assert_eq!(PAGES.len(), 9);
         assert!(PAGES.contains(&Page::Chat));
         assert!(PAGES.contains(&Page::Reader));
+        assert!(PAGES.contains(&Page::Ontology));
         assert_eq!(Page::Chat.label(), "Chat");
         assert_eq!(Page::Reader.label(), "Reader");
         for (index, page) in PAGES.iter().enumerate() {

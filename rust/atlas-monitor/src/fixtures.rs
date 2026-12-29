@@ -86,6 +86,7 @@ impl Research for FakeResearch {
             answer: String::new(),
             steps: 3,
             tool_calls: 5,
+            claims: 0,
             tools: if self.failure.is_none() {
                 vec!["web_search".to_string(), "save_article".to_string()]
             } else {
@@ -518,6 +519,7 @@ impl Research for StoringResearch {
             answer: String::new(),
             steps: 1,
             tool_calls: 1,
+            claims: 0,
             tools: vec!["save_article".to_string()],
         }
     }

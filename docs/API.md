@@ -426,6 +426,41 @@ A body that is not a JSON object is a normal JSON `400` before the stream starts
 
 ---
 
+# The request queue: `data/requests.db`
+
+The window never calls the endpoints above: it cannot write the archive. Its one writable file is
+`data/requests.db`, and a click is a row — `kind`, a JSON `payload`, `created_at`. The kinds are a
+closed set (`rust/atlas-store/src/requests.rs`, `KINDS`, seven of them; the window keeps the same
+copy in `rust/atlas-desktop/src/requests.rs`), a kind outside it is refused before a row exists,
+and the store does not parse the payload. A row is **claimed like every other kind**: the agent's
+one `UPDATE … RETURNING` statement takes it, one row at a time; `claimed_at` is a lease rather
+than a lock, so a dead claimer's row is taken again once the lease is stale, and `done_at` is
+final. What a payload means is the agent's decision.
+
+## The `ontology` kind
+
+```text
+{"task": "build" | "extend" | "review", "subject": "<entity name>", "claim_id": 0, "why": "<one sentence>"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `task` | `build` starts from the types the archive's entities already carry; `extend` deepens one subject; `review` decides one claim. A missing `task` is read as `build`, any other value as `extend` |
+| `subject` | the entity the reader named, spelled as the archive spells it; `""` for `build`. Cut to 160 characters |
+| `claim_id` | the claim a `review` is about; `0` or absent when the task is not a review |
+| `why` | the reader's sentence, carried into the agent's log so it records what was asked; optional, cut to 300 characters |
+
+The window builds it with `ontology_payload` (`rust/atlas-desktop/src/requests.rs:174`). The
+Ontology page's "Ask the agent to review" and "Ask the agent to look deeper" write exactly this,
+and so does the button that asks for a first build. `atlas-monitor serve` answers it by calling
+`Pipeline::knowledge` (`rust/atlas-ingest/src/knowledge.rs`): one bounded model turn, at most 10
+steps, with the seven ontology tools and `search_news`, `get_article`, `entity_profile`,
+`graph_neighbors`, `stats`. There is no polling and no fixed pipeline — the model decides what to
+read and what to assert — and the action's own JSON line carries the last tool it called and
+`claims` when the pass added any.
+
+---
+
 # Static files
 
 `GET /` serves `public/index.html`. Every other path is resolved inside `public/` by
