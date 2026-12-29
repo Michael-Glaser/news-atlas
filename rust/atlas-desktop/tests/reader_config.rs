@@ -3,7 +3,8 @@
 //! The reader is a person reading a story: which page they opened, which article they had
 //! selected, which link they clicked. None of that is a *setting*, and none of it is archive
 //! metadata — the settings file is what the launcher reads to start llama.cpp, and `meta` is
-//! where the agent stores its own markers (`search_engine`, the model's two token budgets).
+//! where the agent stores its own markers (`search_engine`, the model's two token budgets and
+//! its context window).
 //! A window that started writing "the story the reader last opened" into either file would be
 //! building a reading history, in a product whose whole claim is that it stays on this
 //! machine and holds what the reader chose to keep, nothing else.
@@ -36,13 +37,16 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// The meta keys the window reads, sorted: the search engine the reader configured, and the
-/// two token budgets the model may spend. This is the closed list — a fourth key fails
-/// `the_meta_keys_the_window_reads_are_a_closed_list`, and the failure says why.
+/// The meta keys the window reads, sorted: the search engine the reader configured, the two
+/// token budgets the model may spend, and the model's context window (`model_context`, which
+/// the agent mirrors into `meta` when Settings saves it — the mirror lives in
+/// `atlas-monitor/src/settings_set.rs`, documented in `src/agent.rs`). This is the closed
+/// list — a fifth key fails `the_meta_keys_the_window_reads_are_a_closed_list`, and the
+/// failure says why.
 ///
 /// Deliberately absent, and each would be a leak of the reader's session: a last-opened URL,
 /// a per-article marker, a reading position, a scroll offset, a "seen" flag, a sort order.
-const META_KEYS: [&str; 3] = ["model_answer", "model_reasoning", "search_engine"];
+const META_KEYS: [&str; 4] = ["model_answer", "model_context", "model_reasoning", "search_engine"];
 
 // --------------------------------------------------------------------------- the sources
 
@@ -218,8 +222,8 @@ fn the_meta_keys_the_window_reads_are_a_closed_list() {
     let reads = meta_reads(&sources, &consts);
 
     // (a) Every read has to be resolvable. A computed key is how a reading history would get
-    //     in: `meta(&format!("reader:{}", story.id))` is one line away from the three reads
-    //     below and would never be noticed by a grep for the three known names.
+    //     in: `meta(&format!("reader:{}", story.id))` is one line away from the four reads
+    //     below and would never be noticed by a grep for the four known names.
     let computed: Vec<&MetaRead> = reads.iter().filter(|read| read.key.is_none()).collect();
     assert!(
         computed.is_empty(),
@@ -235,7 +239,7 @@ fn the_meta_keys_the_window_reads_are_a_closed_list() {
         read_table(&reads),
     );
 
-    // (b) The list is exactly the three settings, and nothing else.
+    // (b) The list is exactly the four settings, and nothing else.
     let keys: BTreeSet<String> = reads
         .iter()
         .filter_map(|read| read.key.clone())

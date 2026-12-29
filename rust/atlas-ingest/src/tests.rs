@@ -3975,7 +3975,7 @@ fn a_page_is_fetched_only_when_the_model_asks_and_nothing_ticks() {
 
     // 3. the structure. Enumerated rather than globbed: a new module is a decision,
     //    and the list is where it gets made.
-    let modules: [(&str, &str); 22] = [
+    let modules: [(&str, &str); 24] = [
         ("lib.rs", include_str!("lib.rs")),
         ("main.rs", include_str!("main.rs")),
         ("read.rs", include_str!("read.rs")),
@@ -3994,6 +3994,8 @@ fn a_page_is_fetched_only_when_the_model_asks_and_nothing_ticks() {
         ("quality.rs", include_str!("quality.rs")),
         ("tags.rs", include_str!("tags.rs")),
         ("titles.rs", include_str!("titles.rs")),
+        ("knowledge.rs", include_str!("knowledge.rs")),
+        ("live.rs", include_str!("live.rs")),
         ("rules/mod.rs", include_str!("rules/mod.rs")),
         ("rules/native.rs", include_str!("rules/native.rs")),
         ("rules/inproc.rs", include_str!("rules/inproc.rs")),

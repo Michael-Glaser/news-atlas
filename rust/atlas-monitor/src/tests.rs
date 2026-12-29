@@ -359,11 +359,15 @@ fn a_manual_monitor_is_never_scheduled() {
 #[test]
 fn alerts_come_back_newest_first_with_the_monitor_named() {
     let store = store();
+    // The clock is fixed at the alerts' own morning rather than the wall clock:
+    // `alerts` clamps the window it reads to 30 days (`service.rs`'s
+    // `hours.clamp(1, 24 * 30)`), so a wall clock reading a later month would open
+    // the window after these fixed stamps and answer no rows at all.
     let service = service(
         Arc::clone(&store),
         FakeResearch::new(Vec::new()) as Arc<dyn Research>,
         FixedJudge::scoring(9) as Arc<dyn Judge>,
-        Arc::new(SystemClock::new()),
+        Arc::new(FixedClock::new(atlas_store::parse_epoch("2026-11-05T12:00:00Z"))),
     );
     let id = add_monitor(&service, "chip export", 6);
     for (index, created) in ["2026-11-05T09:00:00Z", "2026-11-05T10:00:00Z", "2026-11-05T11:00:00Z"]

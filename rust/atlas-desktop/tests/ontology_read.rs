@@ -21,13 +21,19 @@ impl Drop for Temp {
 }
 
 fn temp() -> Temp {
+    // Unique per call, not just per process: the tests run on parallel threads and the
+    // wall clock's granularity can hand two of them the same nanosecond stamp, which
+    // would make them share one archive and collide on the seed's fixed ids.
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
-        "atlas-ontology-read-{}-{}",
+        "atlas-ontology-read-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|span| span.as_nanos())
-            .unwrap_or(0)
+            .unwrap_or(0),
+        unique
     ));
     std::fs::create_dir_all(&path).expect("temp dir");
     Temp(path)

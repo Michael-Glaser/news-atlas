@@ -20,9 +20,12 @@
 //! 1. [`the_window_compiles_nothing_from_the_web`] — the *compiled* closure
 //!    (`cargo tree --offline -p atlas-desktop -e normal --locked`) holds no HTTP server,
 //!    no wasm binding, no HTML/template engine, and no browser driver or browser shell, and
-//!    the crate's direct dependencies are the five in `Cargo.lock` and nothing else — the
-//!    fifth is `wry`, the platform's own web view, which reads a story's page inside this
-//!    window without starting a browser or opening a port. The
+//!    the crate's direct dependencies are the seven in `Cargo.lock` and nothing else — the
+//!    five outside crates (the last is `wry`, the platform's own web view, which reads a
+//!    story's page inside this window without starting a browser or opening a port) plus the
+//!    two workspace crates: `atlas-ontology` (a normal dependency, the ontology's read path)
+//!    and `atlas-store` (dev-only, compiled for `cargo test`, never linked into the window
+//!    binary). The
 //!    closure is read from cargo's own resolution on this host, not from the workspace
 //!    lock: `Cargo.lock` merges `cfg(target_arch = "wasm32")` edges, so it lists
 //!    `web-sys` for a window crate that never compiles for wasm. Reading the lock instead
@@ -32,9 +35,10 @@
 //!    `innerHTML`, `<html`, `<!doctype`, `wasm_bindgen`, `web_sys`, `js_sys`, or a
 //!    `text/html` content type, read as text with comments blanked (a sentence about the
 //!    web is not the web) and string literals kept (a content type is a string).
-//! 3. [`the_window_reads_three_store_files_and_writes_only_the_queue`] — the window names
+//! 3. [`the_window_reads_the_store_files_and_writes_only_the_queue`] — the window names
 //!    the archive, the outlines, the settings file that holds one port number, the
-//!    installer's progress report and its own request queue; the archive is opened
+//!    installer's progress report, the live agent activity snapshot and its own request
+//!    queue; the archive is opened
 //!    `SQLITE_OPEN_READ_ONLY`, exactly one file is written (`data/requests.db`, through
 //!    the queue), and no shipped line creates, removes, moves or copies anything else.
 //! 4. [`every_workspace_member_is_rust`] — every `members` entry is a directory whose
@@ -808,8 +812,9 @@ fn forbidden_names(names: &[String]) -> Vec<String> {
 }
 
 /// The pivot, proved on the graph: the window compiles nothing that serves a page, runs in
-/// a browser, produces HTML, or drives one, and its direct dependencies are the five in
-/// `Cargo.lock`.
+/// a browser, produces HTML, or drives one, and its direct dependencies are the seven in
+/// `Cargo.lock` — the five outside crates, plus `atlas-ontology` (normal) and `atlas-store`
+/// (dev-only).
 ///
 /// **`wry`, and why it is not the thing this file forbids.** The window has its own engine
 /// page (`src/webview.rs`, `Page::Reader`): a story's address is read *in this window*, with
@@ -831,10 +836,12 @@ fn the_window_compiles_nothing_from_the_web() {
     direct.sort();
     assert_eq!(
         direct,
-        vec!["eframe", "egui", "rusqlite", "serde_json", "wry"],
+        vec!["atlas-ontology", "atlas-store", "eframe", "egui", "rusqlite", "serde_json", "wry"],
         "{}: atlas-desktop's direct dependencies changed — the window draws with egui, \
          stores in rusqlite, parses with serde_json, reads a story's own page in the \
-         platform's web view (wry), and anything else is a decision this file has not seen",
+         platform's web view (wry), reads the ontology through atlas-ontology, and \
+         atlas-store is dev-only (tests, never the binary); anything else is a decision \
+         this file has not seen",
         shown(&lock_path)
     );
 
@@ -1327,7 +1334,7 @@ fn store_names(files: &[(PathBuf, String)]) -> BTreeSet<String> {
     found
 }
 
-/// The window's whole filesystem surface, stated as it is: three store files read, one
+/// The window's whole filesystem surface, stated as it is: the store files read, one
 /// queue written.
 ///
 /// # Why the rule says this, and not "two files and no writes"
@@ -1341,7 +1348,8 @@ fn store_names(files: &[(PathBuf, String)]) -> BTreeSet<String> {
 /// acceptance row, `src/requests.rs`). So the rule states exactly that, and nothing wider:
 ///
 /// * **Read** — `data/atlas.db` (read-only), `data/config.json` (one port number),
-///   `data/setup.json` (one progress line), plus the vendored outlines and the model
+///   `data/setup.json` (one progress line), `data/agent-status.json` (the live activity
+///   snapshot, `src/activity.rs`), plus the vendored outlines and the model
 ///   manifest that `src/assets.rs` already pins by name.
 /// * **Written** — `data/requests.db`, only that file, and only through the queue: one
 ///   connection per call, opened `READ_WRITE | CREATE`, with the five statements pinned
@@ -1350,14 +1358,14 @@ fn store_names(files: &[(PathBuf, String)]) -> BTreeSet<String> {
 /// * **Never** — a listening socket, a web asset, a script. The store modules are read as
 ///   data: no `TcpListener`/`bind(`, no `.html`/`text/html`/`innerHTML`/`<script>`, no wasm
 ///   binding. The crate-wide halves of that claim are [`no_shipped_line_speaks_the_web`] and
-///   `tests/no_spawn_no_socket.rs`; the assertion here is scoped to the four modules this
+///   `tests/no_spawn_no_socket.rs`; the assertion here is scoped to the five modules this
 ///   rule enumerates, so a store file that started rendering or listening fails twice.
 ///
 /// Every name below is either asked of the crate (`assets::archive`, `setup::path`,
 /// `requests::queue_path`) or counted in the shipped source, so a rename fails here instead
 /// of rotting in a comment.
 #[test]
-fn the_window_reads_three_store_files_and_writes_only_the_queue() {
+fn the_window_reads_the_store_files_and_writes_only_the_queue() {
     // The names, asked of the crate rather than read out of a comment.
     let archive = assets::archive();
     assert!(
@@ -1582,13 +1590,14 @@ fn the_window_reads_three_store_files_and_writes_only_the_queue() {
     }
 
     // No other store file: every `.db` / `.json` / `.geojson` literal the shipped crate holds
-    // is one of the eight names below. A ninth is a path this window can reach, and it has to
+    // is one of the nine names below. A tenth is a path this window can reach, and it has to
     // be argued for here rather than appearing in a page.
     let names = store_names(&files);
     let expected_names: BTreeSet<String> = [
         "atlas.db",                    // the archive, read-only
         "config.json",                 // one port number
         "setup.json",                  // the installer's progress line
+        "agent-status.json",           // the live agent activity snapshot, read-only
         "requests.db",                 // the queue: the one write
         "model.json",                  // the model manifest, for the first-run report
         "ne_50m_countries.geojson",    // the vendored outlines, three spellings
@@ -1602,8 +1611,8 @@ fn the_window_reads_three_store_files_and_writes_only_the_queue() {
     assert!(
         strangers.is_empty(),
         "the shipped source names {} store file(s) that are not in the list this test pins: \
-         {} — the window reads the archive, the settings, the setup report and the outlines, \
-         and writes only the queue",
+         {} — the window reads the archive, the settings, the setup report, the live agent \
+         activity snapshot and the outlines, and writes only the queue",
         strangers.len(),
         strangers
             .iter()
@@ -1611,7 +1620,7 @@ fn the_window_reads_three_store_files_and_writes_only_the_queue() {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    // Both halves: a ninth name is a finding, and a pinned name the source no longer holds is
+    // Both halves: a tenth name is a finding, and a pinned name the source no longer holds is
     // a stale pin. Without the second half this rule would pass on an empty set.
     let missing: Vec<&String> = expected_names.difference(&names).collect();
     assert!(
@@ -1628,7 +1637,7 @@ fn the_window_reads_three_store_files_and_writes_only_the_queue() {
 
     // And the store modules stay data: no listener, no markup, no script. The crate-wide
     // versions of this rule are `no_shipped_line_speaks_the_web` and
-    // `tests/no_spawn_no_socket.rs`; this one is scoped to the four modules above, so a
+    // `tests/no_spawn_no_socket.rs`; this one is scoped to the five modules above, so a
     // store file that started serving or rendering fails in the rule that enumerates it.
     const NEVER: &[&str] = &[
         "TcpListener",
@@ -1647,7 +1656,7 @@ fn the_window_reads_three_store_files_and_writes_only_the_queue() {
     let mut refused: Vec<Hit> = Vec::new();
     for (path, text) in &files {
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        if !["assets.rs", "data.rs", "requests.rs", "setup.rs"].contains(&name) {
+        if !["activity.rs", "assets.rs", "data.rs", "requests.rs", "setup.rs"].contains(&name) {
             continue;
         }
         for needle in NEVER {

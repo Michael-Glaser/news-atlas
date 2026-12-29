@@ -10,7 +10,7 @@
 //! What this file proves, and why each part is a security decision rather than a
 //! convenience:
 //!
-//! 1. **The shipped config is read and it says 8081.** Measured against the real
+//! 1. **The shipped config is read and its port is honoured.** Measured against the real
 //!    `data/config.json` in this checkout, and cross-checked against an independent
 //!    parse of the same file, so a wrong answer here cannot be an artefact of one
 //!    parser agreeing with itself.
@@ -116,46 +116,51 @@ fn shipped_config_text() -> String {
 /// The shipped `data/config.json` names the model server's port, and this crate reads it.
 ///
 /// The model server is started on `llama_port`, so a window that dials anything else is
-/// broken out of the box — that is the defect this pins. The number is asserted, not
-/// merely "some port": 8081 is what the file in this checkout says, and a change to it
-/// should send whoever changed it to this line (and to the app's fallback).
+/// broken out of the box — that is the defect this pins. The number is asserted against
+/// this test's own parse of the file rather than hard-coded here: `data/config.json` is
+/// machine-local runtime state (the installer writes it), so a literal in the test would
+/// pin one machine's answer and go stale the next time the file changes — and a reader
+/// who deliberately overrides the port must not fail it either. What this pins is the
+/// chain around the value: two independent parsers of the shipped file agree, the window
+/// dials exactly that port, and the address is a loopback literal the dial accepts. The
+/// launcher starts the server on the same file's value through `atlas-config`, whose own
+/// tests pin that parse — so config → launcher → window holds across the crates' tests
+/// rather than in one literal here.
 #[test]
 fn the_shipped_config_names_the_port_the_model_server_listens_on() {
     let text = shipped_config_text();
     let value: serde_json::Value = serde_json::from_str(&text)
         .unwrap_or_else(|error| panic!("data/config.json is not JSON: {error}\n{text}"));
 
-    // Read the file the way the caller would, through the shipped function.
-    let port = assets::model_port();
-    assert_eq!(
-        port,
-        Some(8081),
-        "data/config.json says llama_port = {}, and assets::model_port() answered {port:?}",
-        value.get("llama_port").map_or_else(
-            || "nothing".to_string(),
-            |named| named.to_string()
-        )
-    );
-
-    // And the same answer, from an independent parse of the same bytes: two parsers
-    // agreeing is a fact about the file, one parser agreeing with itself is not.
+    // The yardstick is an independent parse of the same bytes, not a number written down
+    // in this test: the file must name a usable port…
     let independent = value
         .get("llama_port")
         .and_then(serde_json::Value::as_u64)
         .and_then(|named| u16::try_from(named).ok())
         .filter(|named| *named != 0);
+    assert!(
+        independent.is_some(),
+        "data/config.json names no usable llama_port: {text}"
+    );
+
+    // …and the shipped function, read the way the caller would read it, must answer
+    // exactly that. Two parsers agreeing is a fact about the file, one parser agreeing
+    // with itself is not.
+    let port = assets::model_port();
     assert_eq!(
         port, independent,
         "the function and a direct parse of data/config.json disagree: {port:?} vs {independent:?}"
     );
 
     // The value is a port the dial accepts, on the literal host this window may reach.
-    let url = address(port.expect("the shipped config names a port"));
+    let port = port.expect("the shipped config names a port");
+    let url = address(port);
     let (host, socket) = http::endpoint(&url)
         .unwrap_or_else(|sentence| panic!("{url} is not an address the dial takes: {sentence}"));
-    assert_eq!(host, "127.0.0.1:8081");
+    assert_eq!(host, format!("127.0.0.1:{port}"));
     assert!(
-        socket.ip().is_loopback() && socket.port() == 8081,
+        socket.ip().is_loopback() && socket.port() == port,
         "{url} became {socket}"
     );
 }

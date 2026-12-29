@@ -237,7 +237,13 @@ fn a_story_is_in_the_list_of_every_country_it_names() {
     }
     println!("{} countries, {} pairs, all reachable and none invented", checked, pairs.len());
     assert_eq!(checked, codes.len());
-    assert!(pairs.len() > codes.len(), "a story that names only one place proves nothing here");
+    // The premise this test needs: some story names more than one country — otherwise
+    // every story's own country list is a singleton and the per-story checks below prove
+    // nothing. Count the pairs against the *stories*, not against the countries — pairs
+    // outnumbering countries holds even when every story names exactly one place (many
+    // stories can share one country), which would prove nothing here.
+    let stories: BTreeSet<i64> = pairs.iter().map(|(id, _)| *id).collect();
+    assert!(pairs.len() > stories.len(), "no story names more than one place");
 
     // And the rollup's counts agree with those lists, story for story.
     let rollup = archive.countries(EVERYTHING, app::COUNTRY_ROWS);

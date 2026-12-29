@@ -288,12 +288,14 @@ fn dedupe_flags_copies_and_keeps_the_fullest_visible() {
 fn dedupe_ignores_a_reprint_outside_the_window() {
     let store = store();
     // Same headline, different outlet, a day apart: not the same story, so both
-    // stay visible (db.py: the window decides).
-    insert_article(&store, "Harvest outlook", "AP", "2026-11-05T10:00:00Z");
-    insert_article(&store, "Harvest outlook", "Reuters", "2026-11-04T10:00:00Z");
+    // stay visible (db.py: the window decides). The stamps are relative to this run
+    // (`iso_ago`): `dedupe_titles` selects only the rows its `days` window reaches,
+    // and a fixed calendar date ages out of that select.
+    insert_article(&store, "Harvest outlook", "AP", iso_ago(24.0));
+    insert_article(&store, "Harvest outlook", "Reuters", iso_ago(48.0));
     assert_eq!(store.dedupe_titles(45, DUPE_WINDOW_HOURS).expect("dedupe"), 0);
-    // Same outlet a day apart is a reprint, so it is flagged.
-    insert_article(&store, "Harvest outlook", "AP", "2026-11-03T10:00:00Z");
+    // Same outlet two days apart is a reprint, so it is flagged.
+    insert_article(&store, "Harvest outlook", "AP", iso_ago(72.0));
     assert_eq!(store.dedupe_titles(45, DUPE_WINDOW_HOURS).expect("dedupe"), 1);
 }
 

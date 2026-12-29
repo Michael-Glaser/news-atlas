@@ -661,9 +661,11 @@ fn the_check_is_on_the_dial_path() {
     }
     // And the chat page is the caller, so the check is on the path a message takes. Since
     // the tool loop landed, the page does not dial `http` itself: `start` hands the turn to
-    // `agent::run`, which is the one caller of `ask_streaming`. So the chain asserted here
-    // is `views/chat.rs → agent::run` and `agent → http::ask_streaming(`, both of which have
-    // to hold or a question could reach the socket without a checked url.
+    // `agent::run_with_context` (the window-aware entry point; `agent::run` is its wrapper),
+    // which reaches `ask_streaming` (the compaction path in `agent::compact` reaches it
+    // too — both go through the same checked `endpoint`). So the chain asserted here is
+    // `views/chat.rs → agent::run_with_context` and `agent → http::ask_streaming(`, both of
+    // which have to hold or a question could reach the socket without a checked url.
     let chat = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src")
@@ -672,9 +674,9 @@ fn the_check_is_on_the_dial_path() {
     )
     .expect("src/views/chat.rs");
     assert!(
-        chat.contains("crate::agent::run("),
-        "src/views/chat.rs no longer sends its turn through `agent::run` — the checked dial is \
-         not the one the chat page uses"
+        chat.contains("crate::agent::run_with_context("),
+        "src/views/chat.rs no longer sends its turn through `agent::run_with_context` — the \
+         checked dial is not the one the chat page uses"
     );
     let agent = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("agent.rs"),

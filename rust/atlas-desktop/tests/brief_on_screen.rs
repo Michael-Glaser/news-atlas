@@ -35,7 +35,19 @@ struct TempArchive {
 
 impl TempArchive {
     /// The archive, with one briefing row per `(scope, key, hours)` this file needs.
+    ///
+    /// The stories are stamped relative to the run ([`hours_ago`]), so every read sees
+    /// them inside its window — a fixed calendar date ages out of the 72-hour window and
+    /// would leave the story lists empty, letting a test pass vacuously. A test that
+    /// needs a different stamp takes [`TempArchive::build_at`] explicitly.
     fn build() -> TempArchive {
+        Self::build_at(&hours_ago(2))
+    }
+
+    /// [`TempArchive::build`]'s archive with the stories stamped `stamp`: the same four
+    /// stories and the same two briefing rows (`window` and `DEU`), so a scope that has a
+    /// row stays answered and a scope that has none is the one that asks.
+    fn build_at(stamp: &str) -> TempArchive {
         let dir = unique_dir();
         std::fs::create_dir_all(&dir).expect("a temporary directory");
         let file = dir.join("atlas.db");
@@ -56,13 +68,12 @@ impl TempArchive {
         .expect("the three tables the window reads");
         conn.execute("INSERT INTO sources(id, name) VALUES(1, 'The Nordic Post')", [])
             .expect("a source");
-        // Three German stories and one American: a country chip on `DEU` narrows to three of
+        // Three German stories and one Spanish: a country chip on `DEU` narrows to three of
         // the four, so a briefing about Germany is visibly *not* the window's sentence.
-        let stamp = "2026-11-22T09:00:00Z";
         for (id, title, iso, place, lat, lon) in [
             (1, "Harbour crane strike ends after nine days", "DEU", "Hamburg", 54.0, 10.0),
-            (2, "Alpine rail freight reaches a record", "AUT", "Vienna", 48.2, 16.4),
-            (3, "Chip export rules tighten in Asia", "JPN", "Tokyo", 35.7, 139.7),
+            (2, "Alpine rail freight reaches a record", "DEU", "Vienna", 48.2, 16.4),
+            (3, "Chip export rules tighten in Asia", "DEU", "Tokyo", 35.7, 139.7),
             (4, "Drought reshapes the southern harvest", "ESP", "Madrid", 40.4, -3.7),
         ] {
             conn.execute(
@@ -662,7 +673,7 @@ fn a_country_chip_puts_that_countrys_briefing_on_the_list() {
         words.join("\n")
     );
     assert!(
-        painted_at_least(&words, "3 stories"),
+        painted_at_least(&words, "3 stories in the last 72 h"),
         "the German list did not hold the three German stories. Painted:\n{}",
         words.join("\n")
     );
@@ -746,7 +757,7 @@ fn escape_leaves_a_story_and_goes_back_where_the_reader_came_from() {
     // And the chip is back in force: the way back restores what the story cleared.
     let words = paint(&mut atlas, &ctx, 4);
     assert!(
-        painted_at_least(&words, "3 stories"),
+        painted_at_least(&words, "3 stories in the last 72 h"),
         "the way back did not restore the German list. Painted:\n{}",
         words.join("\n")
     );
@@ -760,6 +771,12 @@ fn escape_leaves_a_story_and_goes_back_where_the_reader_came_from() {
 /// of the test's own, so nothing reaches the checkout's `data/`.
 #[test]
 fn a_scope_with_stories_and_no_briefing_is_asked_for_once() {
+    // The ask is gated on the scope's story list being non-empty (`maybe_ask_for_briefing`
+    // in `app.rs`), and the list holds only stories inside the window — so this archive's
+    // stories are stamped relative to the run ([`TempArchive::build`] does the same for
+    // every caller; a fixed calendar date would read as outside any window later). The
+    // shape stays [`TempArchive::build`]'s: four stories, briefing rows for `window` and
+    // `DEU`.
     let archive = TempArchive::build();
     let ctx = context();
     // The window's row is removed first: this test is about the scope that has *no* briefing.

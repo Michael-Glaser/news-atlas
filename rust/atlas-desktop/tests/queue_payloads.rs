@@ -5,10 +5,12 @@
 //! it:
 //!
 //! 1. **The queue.** `data/requests.db` is the one file the window writes, and it is read by
-//!    another process and survives the window. Five payload shapes are pushed today —
-//!    `brief`, `research`, `topic_add`, `monitor_run`, `settings_set` — and this file builds
-//!    each one the way the shipped code builds it and asks whether a path, a home directory, a
-//!    credential, a URL with user info or the reader's own words can be in it.
+//!    another process and survives the window. Seven payload kinds are known — `brief`,
+//!    `research`, `topic_add`, `monitor_run`, `settings_set`, `ontology`, and `enrich`
+//!    (which the window does not push yet) — and this file builds the pushed shapes the
+//!    way the shipped code builds them, audits the live queue against all seven, and asks
+//!    whether a path, a home directory, a credential, a URL with
+//!    user info or the reader's own words can be in it.
 //! 2. **The toolbar.** The Reader now names the *page's* current address
 //!    (`webview::Page::url`) rather than the story's, and a page can follow a redirect
 //!    anywhere the engine will go. The label is `reader::host(shown)`, one function for both
@@ -187,14 +189,26 @@ fn the_live_queue_holds_payloads_and_no_paths() {
         .expect("read the queue");
     println!("queue: {} row(s) in data/requests.db", rows.len());
 
-    // The documented shape of each kind this file knows about. `enrich` has no payload fields
-    // yet (the window does not push it), so it is not listed.
-    let allowed: [(&str, &[&str]); 5] = [
+    // The documented shape of each kind this file knows about — all seven kinds
+    // [`requests::KINDS`] names, with every field a producer writes or a consumer reads,
+    // including the legacy spellings a row already in the queue may hold: `research`
+    // answers `query` as well as `topic` (serve.rs reads both), `topic_add` carries the
+    // monitor draft's `threshold`/`cadence_minutes`/`topic_id`, `settings_set` carries the
+    // model import in the same envelope and still reads the older flat `key`/`value`, and
+    // `enrich` — which the window does not push yet — reads `limit`. `monitor_run`
+    // carries either spelling of the monitor id — `monitor_id`, what `atlas-monitor`
+    // pushes, or `id` for a caller that has only one.
+    let allowed: [(&str, &[&str]); 7] = [
         ("brief", &["scope", "key", "hours", "why"]),
-        ("research", &["topic", "max_steps"]),
-        ("topic_add", &["name", "query"]),
-        ("monitor_run", &["id", "reason"]),
-        ("settings_set", &["settings", "why"]),
+        ("research", &["topic", "max_steps", "query"]),
+        (
+            "topic_add",
+            &["name", "query", "topic", "threshold", "cadence_minutes", "topic_id"],
+        ),
+        ("monitor_run", &["monitor_id", "id", "reason"]),
+        ("settings_set", &["settings", "why", "import_model", "key", "value"]),
+        ("ontology", &["task", "subject", "claim_id", "why"]),
+        ("enrich", &["limit"]),
     ];
 
     for (id, kind, payload, created) in &rows {
@@ -326,6 +340,36 @@ fn the_readers_own_words_are_stored_and_a_credential_is_not() {
         Err(problem) => println!("a pasted credential is refused: {problem}"),
         Ok(id) => panic!("a pasted credential was queued as row {id}: {secret}"),
     }
+}
+
+/// The ontology ask carries a subject, a task and the reader's sentence (`why`); like every
+/// payload it must survive the forbidden-shape scan, and its field set is pinned so a new
+/// field fails here rather than leaking quietly.
+#[test]
+fn the_ontology_payload_carries_a_subject_and_nothing_else() {
+    let payload = requests::ontology_payload(
+        "extend",
+        "Nvidia",
+        0,
+        "why does the archive believe this",
+    );
+    let value: serde_json::Value = serde_json::from_str(&payload).expect("valid JSON");
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["claim_id", "subject", "task", "why"],
+        "the ontology payload grew a field: {payload}"
+    );
+    assert!(
+        forbidden_shapes(&payload).is_empty(),
+        "a clean ontology ask carries a forbidden shape: {payload}"
+    );
 }
 
 /// The model picker queues `settings_set` with `model_local` set to **the file's absolute
