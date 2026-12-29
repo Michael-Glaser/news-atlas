@@ -900,7 +900,7 @@ impl Atlas {
             .frame(
                 egui::Frame::NONE
                     .fill(theme::PAGE)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::HAIRLINE_SOFT))
+                    .stroke(theme::soft_line())
                     .inner_margin(egui::Margin::symmetric(margin as i8, 14)),
             )
             .show(ui, |ui| {
@@ -1315,7 +1315,7 @@ impl Atlas {
             .frame(
                 egui::Frame::NONE
                     .fill(theme::PAGE)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::HAIRLINE_SOFT))
+                    .stroke(theme::soft_line())
                     .inner_margin(egui::Margin::symmetric(12, 6)),
             )
             .show(ui, |ui| self.status_row(ui));

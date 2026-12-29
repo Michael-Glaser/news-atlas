@@ -34,7 +34,7 @@ pub fn card<R>(
         .fill(theme::PANEL)
         .stroke(theme::line())
         .inner_margin(egui::Margin::same(inset))
-        .corner_radius(egui::CornerRadius::same(2));
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS));
     frame
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -44,7 +44,7 @@ pub fn card<R>(
                     ui.label(theme::dim(note));
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(theme::space::SM);
             body(ui)
         })
         .inner
@@ -57,7 +57,7 @@ pub fn heading(ui: &mut egui::Ui, title: &str, note: &str) {
         ui.add_space(2.0);
         ui.label(theme::dim(note));
     }
-    ui.add_space(12.0);
+    ui.add_space(theme::space::MD);
 }
 
 /// `1204` -> `1 204`. Counts are read, not decoded.

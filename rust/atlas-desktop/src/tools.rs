@@ -556,6 +556,11 @@ fn open(archive: &Path) -> Result<Connection, String> {
         "The archive could not be opened for reading, so nothing was looked up.".to_string()
     })?;
     let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+    // The same guard `data.rs` sets on the window's own connection: the ontology reads
+    // in this file come through here, and a write attempted on them must be refused by
+    // SQLite itself (`query_only`), not only by the read-only open flag.
+    conn.pragma_update(None, "query_only", true)
+        .map_err(|error| format!("cannot set query_only on the tool connection: {error}"))?;
     Ok(conn)
 }
 

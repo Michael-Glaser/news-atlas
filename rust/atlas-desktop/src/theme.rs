@@ -120,11 +120,9 @@ pub fn focus_stroke() -> Stroke {
 
 /// A hairline that separates without a boundary: the rail's edge, a row's underline.
 ///
-/// The two frames in `app.rs` build this stroke by hand
-/// (`Stroke::new(1.0, theme::HAIRLINE_SOFT)`); they should call this instead, which is
-/// why it exists here rather than being inlined (cross-file change, not made by this
-/// pass).
-#[allow(dead_code)]
+/// The two frames in `app.rs` — the rail and the status panel — call this rather than
+/// building `Stroke::new(1.0, theme::HAIRLINE_SOFT)` by hand, which is why it exists
+/// here rather than being inlined.
 pub fn soft_line() -> Stroke {
     Stroke::new(HAIRLINE_WIDTH, HAIRLINE_SOFT)
 }
