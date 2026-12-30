@@ -148,10 +148,12 @@ impl SourceFile {
         let span = span.max(1);
         // Bracket balance per line, with strings, char literals and comments removed,
         // so a paren inside a format string can neither hold a statement open nor close
-        // it early. Computed on the first match that survives the dedup — most
-        // needle/file pairs have none — carrying the literal state from the file's
-        // first line, because a string may span lines.
-        let mut balance: Option<Vec<i32>> = None;
+        // it early — and each stripped line itself, so the first line's balance can be
+        // counted from the match rather than from the line's start (a closer before the
+        // call on the same line must not read as already closed). Computed on the first
+        // match that survives the dedup — most needle/file pairs have none — carrying
+        // the literal state from the file's first line, because a string may span lines.
+        let mut balance: Option<(Vec<i32>, Vec<String>)> = None;
         let mut out: Vec<(usize, usize, String, String)> = Vec::new();
         for start in 0..parts.len() {
             let end = (start + span).min(parts.len());
@@ -202,26 +204,36 @@ impl SourceFile {
                 // brackets the match opened are closed again (the statement's closing
                 // `)`), so the whole statement is retained. The balance is counted
                 // from the match's own first line, so a block that opened above the
-                // window cannot hold the statement open. One layout still cuts the join
-                // short: a closing bracket before the call on the *same* line
-                // (`} command_with(`) sums into the first line's balance, so the depth
-                // reads as already closed and the window stops after that line. The hit
-                // is still reported — every audit is a deny-by-default allowlist over
-                // needle matches, so detection is not missed — but the retained window
-                // is truncated and an argument-level inspection must default to
-                // reporting. Pinned by
-                // `tests::a_closer_before_the_call_on_the_same_line_truncates_the_window_but_not_the_hit`.
+                // window cannot hold the statement open. A closing bracket before the
+                // call on the *same* line (`} command_with(`) belongs to the enclosing
+                // block, not to this statement, so the first line is counted from the
+                // match (see `balance_from_match`) rather than from its start; taking the
+                // larger of that and the whole-line balance means the join never stops
+                // earlier than before, so a layout that used to join still joins. Pinned
+                // by `tests::a_closer_before_the_call_on_the_same_line_still_joins_the_statement`.
                 if balance.is_none() {
                     let mut open = OpenLiteral::default();
-                    balance = Some(
-                        raw.iter()
-                            .map(|line| bracket_balance(&code_without_literals(line, &mut open)))
-                            .collect(),
-                    );
+                    let mut balances = Vec::with_capacity(raw.len());
+                    let mut stripped = Vec::with_capacity(raw.len());
+                    for line in &raw {
+                        let line = code_without_literals(line, &mut open);
+                        balances.push(bracket_balance(&line));
+                        stripped.push(line);
+                    }
+                    balance = Some((balances, stripped));
                 }
-                let balances = balance.as_ref().expect("balance was just computed");
+                let (balances, stripped) = balance.as_ref().expect("balance was just computed");
                 let mut text_end = end;
-                let mut depth: i32 = balances[first - 1..end].iter().sum();
+                // The first line is counted from the match, not from its start: a closing
+                // bracket before the call on the same line (`} command_with(`) belongs to
+                // the enclosing block, not to this statement, and must not read as already
+                // closed. `balance_from_match` answers the balance from the match; taking
+                // the larger of that and the whole-line balance means the join never stops
+                // earlier than it did before, so a layout that used to join still joins.
+                let first_balance = balance_from_match(&stripped[first - 1], &target)
+                    .map(|from_match| from_match.max(balances[first - 1]))
+                    .unwrap_or(balances[first - 1]);
+                let mut depth: i32 = first_balance + balances[first..end].iter().sum::<i32>();
                 let mut joined = 0usize;
                 while depth > 0 && text_end < parts.len() && joined < MAX_JOINED_LINES {
                     depth += balances[text_end];
@@ -262,6 +274,34 @@ fn bracket_balance(code: &str) -> i32 {
         }
     }
     depth
+}
+
+/// The bracket balance of `line` counted from the start of `target` within it, so a
+/// statement's depth is measured from the match rather than from the line's start. `line`
+/// is already literal-stripped and `target` is whitespace-stripped, so the two are compared
+/// with whitespace removed; the balance is taken over the line's real characters from the
+/// match's first character onward. Returns `None` when `target` does not appear, so the
+/// caller can fall back to the whole-line balance.
+fn balance_from_match(line: &str, target: &str) -> Option<i32> {
+    if target.is_empty() {
+        return None;
+    }
+    // The whitespace-stripped line, with each kept byte mapped back to its byte index in
+    // `line`, so a match found in the stripped form is counted in the real one.
+    let mut compact = String::new();
+    let mut byte_of: Vec<usize> = Vec::new();
+    for (byte_index, ch) in line.char_indices() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        compact.push(ch);
+        for _ in 0..ch.len_utf8() {
+            byte_of.push(byte_index);
+        }
+    }
+    let at = compact.find(target)?;
+    let start = *byte_of.get(at)?;
+    Some(bracket_balance(&line[start..]))
 }
 
 /// The part of one line that is code: comments removed, string and char literals
@@ -1156,36 +1196,40 @@ mod comment_tests {
     }
 
     #[test]
-    fn a_closer_before_the_call_on_the_same_line_truncates_the_window_but_not_the_hit() {
-        // Stated limitation, and its direction. When a closing bracket sits before
-        // the call on the *same* line (`} command_with(`), that closer sums into the
-        // first line's bracket balance, the running depth reads as already closed,
-        // and the forward join stops after the first line: the retained statement is
-        // `"} command_with("` and the arguments on the following lines are not in the
-        // window. The normal layout joins correctly (below), so this is specific to
-        // the same-line-closer shape, which rustfmt does not produce and which no
-        // shipped file carries.
+    fn a_closer_before_the_call_on_the_same_line_still_joins_the_statement() {
+        // The bug this fixes: when a closing bracket sat before the call on the *same*
+        // line (`} command_with(`), that closer summed into the first line's bracket
+        // balance, the running depth read as already closed, and the forward join stopped
+        // after the first line — the retained statement was `"} command_with("` and the
+        // arguments on the following lines were lost from the window. The hit was always
+        // reported (every audit is a deny-by-default allowlist over needle matches), but
+        // an argument-level inspection read an incomplete statement.
         //
-        // The direction is fail-closed where it matters: the *hit* is still reported
-        // (the needle matched, and every audit is a deny-by-default allowlist over
-        // needle matches), so a call in this layout is never silently missed. What is
-        // lost is context, not detection — an argument-level inspection reading the
-        // window sees an incomplete statement and must default to reporting. A correct
-        // fix means counting the first line's balance from the match's column, which
-        // requires aligning the comment-stripped matching stream with the
-        // literal-stripped balance stream; that unification is deliberately not made
-        // here, in a scanner whose current behaviour is pinned green.
-        let truncated = file("fn run() {\n    } command_with(\n        &program,\n    );\n}\n");
-        let hits = truncated.hits_spanned("command_with(", 1);
+        // The fix counts the first line's balance from the match (`balance_from_match`),
+        // taking the larger of that and the whole-line balance so the join never stops
+        // earlier than before. The closer belongs to the enclosing block, not to this
+        // statement, so the whole call is retained.
+        let merged = file("fn run() {\n    } command_with(\n        &program,\n    );\n}\n");
+        let hits = merged.hits_spanned("command_with(", 1);
         assert_eq!(hits.len(), 1, "the call in this layout must still be reported");
         assert_eq!(hits[0].0, 2, "the hit is reported on the line it starts");
         assert!(
-            !hits[0].3.contains("&program"),
-            "documented truncation: the window stops after the first line: {:?}",
+            hits[0].3.contains("&program") && hits[0].3.contains(')'),
+            "the closer before the call must not truncate the statement: {:?}",
             hits[0].3
         );
 
-        // Preservation case: the same call without the leading closer joins whole.
+        // Several closers before the call are the same bug, one line deeper.
+        let deeper = file("fn run() {\n    }} command_with(\n        &program,\n    );\n}\n");
+        let deep = deeper.hits_spanned("command_with(", 1);
+        assert_eq!(deep.len(), 1);
+        assert!(
+            deep[0].3.contains("&program"),
+            "several closers before the call must not truncate the join: {:?}",
+            deep[0].3
+        );
+
+        // Preservation: the same call without the leading closer joins whole, as before.
         let whole = file("fn run() {\n    command_with(\n        &program,\n    );\n}\n");
         let joined = whole.hits_spanned("command_with(", 1);
         assert_eq!(joined.len(), 1);
@@ -1193,6 +1237,17 @@ mod comment_tests {
             joined[0].3.contains("&program") && joined[0].3.contains(')'),
             "the normal layout must retain the whole statement: {:?}",
             joined[0].3
+        );
+
+        // A single-line call is already closed, so the join adds nothing — the fix must
+        // not over-join a statement that ends on its own line.
+        let single = file("fn run() {\n    command_with(&program);\n    after();\n}\n");
+        let one = single.hits_spanned("command_with(", 1);
+        assert_eq!(one.len(), 1);
+        assert!(
+            !one[0].3.contains("after"),
+            "a closed single-line call must not pull in the next line: {:?}",
+            one[0].3
         );
     }
 }
