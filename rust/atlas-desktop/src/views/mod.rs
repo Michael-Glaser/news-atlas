@@ -172,10 +172,10 @@ fn month(number: &str) -> &'static str {
 }
 
 fn utc_day() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|spent| spent.as_secs() as i64)
-        .unwrap_or(0);
+    // One clock for the whole crate: the data layer's, which a headless audit can pin via
+    // `data::set_now_override`, so the window filter and these `when()` labels agree on one
+    // instant instead of each reading the wall clock independently.
+    let seconds = crate::data::now_secs();
     let days = seconds.div_euclid(86_400);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

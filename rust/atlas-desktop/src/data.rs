@@ -72,6 +72,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use rusqlite::{Connection, OpenFlags};
 
@@ -1247,8 +1248,24 @@ fn iso_from_epoch(secs: i64) -> String {
     )
 }
 
-/// Seconds since the Unix epoch, UTC.
-fn now_secs() -> i64 {
+/// Override for the wall clock, so a headless audit can render one fixed instant.
+/// `i64::MIN` means "no override; read the real clock". Process-wide.
+static NOW_OVERRIDE: AtomicI64 = AtomicI64::new(i64::MIN);
+
+/// Pin "now" to `seconds_since_epoch` for a deterministic render, or pass `None` to restore
+/// the real clock. The window never calls this: it exists so an audit's window filter, its
+/// `when()` labels and its seeded fixture all agree on one instant, instead of the rendered
+/// layout drifting with the time of day the audit happens to run.
+pub fn set_now_override(seconds_since_epoch: Option<i64>) {
+    NOW_OVERRIDE.store(seconds_since_epoch.unwrap_or(i64::MIN), Ordering::SeqCst);
+}
+
+/// Seconds since the Unix epoch, UTC: the override when set, else the real clock.
+pub(crate) fn now_secs() -> i64 {
+    let over = NOW_OVERRIDE.load(Ordering::SeqCst);
+    if over != i64::MIN {
+        return over;
+    }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|spent| spent.as_secs() as i64)

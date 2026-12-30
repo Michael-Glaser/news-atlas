@@ -305,15 +305,18 @@ impl Drop for TempArchive {
     }
 }
 
-/// `now - hours` as the archive's own stamp (`YYYY-MM-DDTHH:MM:SSZ`), so the seeded rows stay
-/// inside the 72 h window whenever this runs. Howard Hinnant's civil-from-days, because the
-/// crate has no time dependency and neither does this.
+/// The fixed instant every capture renders. Pinned through `data::set_now_override` so the
+/// window filter, the `when()` labels and this fixture all agree on one instant — otherwise
+/// the painted layout (and any measurement of it) drifts with the time of day the audit runs,
+/// because `when()` formats a stamp as `HH:MM` or `DD Mon` by comparing it to the real today.
+/// The exact instant is arbitrary; it only has to be fixed.
+const FIXED_NOW: i64 = 1_767_268_800; // 2026-01-01T12:00:00Z
+
+/// `FIXED_NOW - hours` as the archive's own stamp (`YYYY-MM-DDTHH:MM:SSZ`), so the seeded rows
+/// stay inside the window the pinned clock computes. Howard Hinnant's civil-from-days, because
+/// the crate has no time dependency and neither does this.
 fn hours_ago(hours: i64) -> String {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|spent| spent.as_secs() as i64)
-        .unwrap_or(0);
-    let at = now - hours * 3_600;
+    let at = FIXED_NOW - hours * 3_600;
     let (days, secs) = (at.div_euclid(86_400), at.rem_euclid(86_400));
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -843,6 +846,9 @@ fn walk(capture: &mut Capture, shape: &Shape, clip: Rect, order: &mut usize) {
 fn captures() -> &'static [Capture] {
     static ONCE: OnceLock<Vec<Capture>> = OnceLock::new();
     ONCE.get_or_init(|| {
+        // Pin the crate's clock before building the fixture or drawing a frame, so the window
+        // filter, the `when()` labels and the seeded rows all read the same fixed instant.
+        atlas_desktop::data::set_now_override(Some(FIXED_NOW));
         let archive = TempArchive::build();
         let mut all = Vec::new();
         for screen in SCREENS {
