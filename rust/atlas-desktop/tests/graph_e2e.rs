@@ -1293,33 +1293,6 @@ fn the_window_opens_the_story_a_click_in_its_graph_panel_names() {
     );
 }
 
-/// The line of the `has_focus()` guard that gates the canvas's keys, read out of
-/// `src/views/graph.rs` — which this test must not edit. Scanning instead of writing the
-/// number down keeps the failure message true while graph.rs is reworked next door.
-fn esc_guard_line() -> String {
-    let source = include_str!("../src/views/graph.rs");
-    source
-        .lines()
-        .position(|line| line.trim() == "if response.has_focus() && !self.nodes.is_empty() {")
-        .map(|index| format!("src/views/graph.rs:{}", index + 1))
-        .unwrap_or_else(|| "the `has_focus()` guard in `GraphView::show`".to_string())
-}
-
-/// Where `had_focus` is declared, and how often the file mentions it: today once, i.e.
-/// declared and never used — the stub of the fix above.
-fn had_focus_line() -> String {
-    let source = include_str!("../src/views/graph.rs");
-    source
-        .lines()
-        .position(|line| line.trim() == "had_focus: bool,")
-        .map(|index| format!("src/views/graph.rs:{}", index + 1))
-        .unwrap_or_else(|| "the `had_focus` field".to_string())
-}
-
-fn had_focus_count() -> usize {
-    include_str!("../src/views/graph.rs").matches("had_focus").count()
-}
-
 /// The module doc line that promises a clicked story opens, so the wiring message quotes the
 /// view's own promise instead of a line number that moves.
 fn panel_promise_line() -> String {

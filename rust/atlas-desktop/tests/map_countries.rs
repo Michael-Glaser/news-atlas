@@ -440,19 +440,6 @@ fn button(at: Pos2, pressed: bool) -> Vec<egui::Event> {
     }]
 }
 
-/// Where a place is painted, from the view's own camera — the same projection the plate used,
-/// not a second copy of it.
-fn painted(view: &MapView, rect: Rect, at: Geo) -> Pos2 {
-    // The plate the view painted, not the card it was given: the world is seated in its own 2:1
-    // box inside the card, so the projection is measured from the plate's middle.
-    let plate = view
-        .plate_rect()
-        .filter(|plate| rect.contains_rect(*plate))
-        .unwrap_or(rect);
-    let point = view.camera().project(at);
-    Pos2::new(plate.center().x + point.x, plate.center().y + point.y)
-}
-
 /// 5. The plate paints a ring for every country it has room for, and the ring is that
 /// country's door.
 ///

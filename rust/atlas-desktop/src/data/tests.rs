@@ -502,7 +502,6 @@ fn reading_the_real_archive_is_quick_enough_to_type_with() {
 #[derive(Debug)]
 struct Group {
     label: String,
-    iso: String,
     count: i64,
     lat_sum: f64,
     lon_sum: f64,
@@ -557,7 +556,6 @@ fn defined_groups(rows: &[(i64, String, String, String, f64, f64)]) -> Vec<Group
         let key = (label.clone(), iso.clone());
         let group = groups.entry(key.clone()).or_insert_with(|| Group {
             label: label.clone(),
-            iso: iso.clone(),
             count: 0,
             lat_sum: 0.0,
             lon_sum: 0.0,

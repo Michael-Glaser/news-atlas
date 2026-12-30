@@ -2374,8 +2374,6 @@ mod tests {
     /// 620 px canvas in a 1400 px window, and a relations column drawn *past* the window's
     /// right edge. A field would have had to be added to notice either.
     struct Painted {
-        /// The central panel's fill — the page's surface, margins included.
-        panel: egui::Rect,
         /// The rail's surface: the narrower of the two [`theme::PAGE`] rectangles.
         rail: egui::Rect,
         /// The page box: `panel` inside its inner margin, which is the box the pages get and
@@ -2473,7 +2471,6 @@ mod tests {
                 Atlas::PAGE_MARGIN_Y,
             ));
             Painted {
-                panel,
                 rail,
                 page_box,
                 plate: plate.1,
