@@ -70,6 +70,12 @@ enum Split {
     Documented(&'static str),
     /// A split with no rule behind it. Pinned to today's answer and printed as a finding, so
     /// it cannot move unnoticed; the fix is the line named in `why`.
+    ///
+    /// Deliberately kept as a slot for open findings even while none exist (the test asserts
+    /// the count is zero), so a new unexplained split has somewhere to be recorded instead of
+    /// silently becoming an excuse. The `allow` marks that intentional emptiness; it is not
+    /// dead code to delete.
+    #[allow(dead_code)]
     Unexplained(&'static str),
 }
 
